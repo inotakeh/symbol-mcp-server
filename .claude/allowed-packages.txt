@@ -10,5 +10,6 @@ tsx
 vitest
 @biomejs/biome
 @types/node
+fast-check
 # Only for verifying address / namespace-id test vectors in tests
 symbol-sdk
