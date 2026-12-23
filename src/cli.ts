@@ -222,9 +222,9 @@ function configuredNode(env: CliDeps['env']): ConfiguredNode {
 }
 
 /**
- * Why the MCP server could not start, for the one stderr line index.ts prints after
- * "failed to start:". Configuration errors carry their own advice; a redirect gets
- * REDIRECT_ADVICE, which its bare message does not include.
+ * Why the MCP server could not start, or started without the node: for the one stderr line that
+ * index.ts prints after "failed to start:", or startup.ts after "Cause:". Configuration errors
+ * carry their own advice; a redirect gets REDIRECT_ADVICE, which its bare message does not include.
  */
 export function serverStartupFailureText(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
@@ -420,5 +420,7 @@ export function helpText(serverName: string, version: string): string {
   out.push('');
   out.push('On start-up the server fetches /node/info, detects mainnet or testnet from the');
   out.push(`generation hash seed and logs "${serverName} <version>: <network> via <host>".`);
+  out.push('When the node cannot be read, the server starts without it: every tool call asks the');
+  out.push('node again and answers with the reason until it replies.');
   return out.join('\n');
 }

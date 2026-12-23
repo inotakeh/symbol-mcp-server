@@ -1018,7 +1018,7 @@ describe('runCli check', () => {
       expect(await runCli(['check', '--cert', nodeA], cliDeps)).toBe(3);
       expect(out).toEqual([]);
       expect(err).toEqual([
-        'symbol-mcp-server check: SYMBOL_NETWORK=testnet but node node.test:3001 is on mainnet. Fix SYMBOL_NODE_URL or SYMBOL_NETWORK; the server refuses to start on a mismatched network.',
+        'symbol-mcp-server check: SYMBOL_NETWORK=testnet but node node.test:3001 is on mainnet. Fix SYMBOL_NODE_URL or SYMBOL_NETWORK; a node on another network than SYMBOL_NETWORK is never used.',
       ]);
       expect(fake.requests.map((u) => u.pathname)).toEqual(['/node/info']);
     });

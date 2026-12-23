@@ -18,6 +18,7 @@ import {
   CHUNK_DAYS,
   firstHeightAtOrAfter,
   type HarvestTotals,
+  type KindTotals,
   lastHeightAtOrBefore,
   MIN_CHUNK_DAYS,
   shrinkChunkBlocks,
@@ -316,6 +317,11 @@ function flatTotals(t: HarvestTotals, divisibility: number): z.output<typeof Tot
   };
 }
 
+/** The unknown receipts without the network's share: those whose share split was not recognised. */
+function unrecognisedTotals({ unknown, network }: HarvestTotals): KindTotals {
+  return { receipts: unknown.receipts - network.receipts, raw: unknown.raw - network.raw };
+}
+
 function plural(n: number, word: string): string {
   return `${formatInteger(n)} ${word}${n === 1 ? '' : 's'}`;
 }
@@ -589,15 +595,19 @@ export const harvestingIncomeTool = defineTool({
       period.kind === 'dates'
         ? `${formatCalendarDate(period.from)} to ${formatCalendarDate(period.to)} (${zoneLabel}; heights ${formatInteger(fromHeight)}-${formatInteger(toHeight)}, ${plural(toHeight - fromHeight + 1, 'block')})`
         : `heights ${formatInteger(fromHeight)}-${formatInteger(toHeight)} (${formatInstantText(fromTime)} to ${formatInstantText(toTime)})`;
+    // The fields count the network's share as unknown; the summary tells the two apart.
+    const networkReceipts = aggregate.totals.network.receipts;
+    const unrecognised = unrecognisedTotals(aggregate.totals);
     const lines: string[] = [
-      `${base32} on ${ctx.network.name}, ${periodText}: ${plural(totals.receipts, 'harvest receipt')} totalling ${totals.xym} ${summaryLabel} from ${plural(totals.blocks, 'block')} (harvester share ${totals.xymHarvester} in ${plural(totals.receiptsHarvester, 'receipt')}, beneficiary share ${totals.xymBeneficiary} in ${plural(totals.receiptsBeneficiary, 'receipt')}${totals.receiptsUnknown > 0 ? `, unknown ${totals.xymUnknown} in ${plural(totals.receiptsUnknown, 'receipt')}` : ''}).`,
+      `${base32} on ${ctx.network.name}, ${periodText}: ${plural(totals.receipts, 'harvest receipt')} totalling ${totals.xym} ${summaryLabel} from ${plural(totals.blocks, 'block')} (harvester share ${totals.xymHarvester} in ${plural(totals.receiptsHarvester, 'receipt')}, beneficiary share ${totals.xymBeneficiary} in ${plural(totals.receiptsBeneficiary, 'receipt')}${networkReceipts > 0 ? `, network share ${formatAmount(aggregate.totals.network.raw, div)} in ${plural(networkReceipts, 'receipt')}` : ''}${unrecognised.receipts > 0 ? `, unknown ${formatAmount(unrecognised.raw, div)} in ${plural(unrecognised.receipts, 'receipt')}` : ''}).`,
     ];
     if (totals.receipts > 0) {
       // Receipts are shares, not blocks: an operator that is its own node's beneficiary gets two
       // receipts per block it harvests, so the beneficiary receipts overstate delegators' blocks.
-      const { blocksUnrecognised, beneficiaryReceiptsInOwnBlocks } = aggregate.totals;
+      const { blocksNetworkOnly, blocksUnrecognised, beneficiaryReceiptsInOwnBlocks } =
+        aggregate.totals;
       lines.push(
-        `Blocks: ${formatInteger(totals.blocksHarvested)} harvested by this account, ${formatInteger(totals.blocksBeneficiaryOnly)} harvested by others that paid it only the beneficiary share (typically delegators on its node)${blocksUnrecognised > 0 ? `, ${formatInteger(blocksUnrecognised)} not recognised` : ''}.${beneficiaryReceiptsInOwnBlocks > 0 ? ` ${formatInteger(beneficiaryReceiptsInOwnBlocks)} of the ${formatInteger(totals.receiptsBeneficiary)} beneficiary receipts come from blocks it harvested itself, as its own node's beneficiary.` : ''}`,
+        `Blocks: ${formatInteger(totals.blocksHarvested)} harvested by this account, ${formatInteger(totals.blocksBeneficiaryOnly)} harvested by others that paid it only the beneficiary share (typically delegators on its node)${blocksNetworkOnly > 0 ? `, ${formatInteger(blocksNetworkOnly)} harvested by others that paid it only the network's share` : ''}${blocksUnrecognised > 0 ? `, ${formatInteger(blocksUnrecognised)} not recognised` : ''}.${beneficiaryReceiptsInOwnBlocks > 0 ? ` ${formatInteger(beneficiaryReceiptsInOwnBlocks)} of the ${formatInteger(totals.receiptsBeneficiary)} beneficiary receipts come from blocks it harvested itself, as its own node's beneficiary.` : ''}`,
       );
     }
     if (totals.receipts === 0) {
@@ -612,8 +622,9 @@ export const harvestingIncomeTool = defineTool({
     } else if (monthly) {
       // One line per month after the period total; the total stays first however many months.
       for (const m of aggregate.monthly) {
+        const unknownReceipts = unrecognisedTotals(m).receipts;
         lines.push(
-          `${m.month}: ${plural(m.receipts, 'receipt')}, ${groupThousands(formatAmount(m.raw, div))} ${summaryLabel}; ${plural(m.blocks, 'block')}: ${formatInteger(m.blocksHarvested)} harvested by this account, ${formatInteger(m.blocksBeneficiaryOnly)} by others${m.blocksUnrecognised > 0 ? `, ${formatInteger(m.blocksUnrecognised)} not recognised` : ''} (receipts ${formatInteger(m.harvester.receipts)} harvester / ${formatInteger(m.beneficiary.receipts)} beneficiary${m.unknown.receipts > 0 ? ` / ${formatInteger(m.unknown.receipts)} unknown` : ''})`,
+          `${m.month}: ${plural(m.receipts, 'receipt')}, ${groupThousands(formatAmount(m.raw, div))} ${summaryLabel}; ${plural(m.blocks, 'block')}: ${formatInteger(m.blocksHarvested)} harvested by this account, ${formatInteger(m.blocksBeneficiaryOnly)} by others${m.blocksNetworkOnly > 0 ? `, ${formatInteger(m.blocksNetworkOnly)} by others for the network's share` : ''}${m.blocksUnrecognised > 0 ? `, ${formatInteger(m.blocksUnrecognised)} not recognised` : ''} (receipts ${formatInteger(m.harvester.receipts)} harvester / ${formatInteger(m.beneficiary.receipts)} beneficiary${m.network.receipts > 0 ? ` / ${formatInteger(m.network.receipts)} network` : ''}${unknownReceipts > 0 ? ` / ${formatInteger(unknownReceipts)} unknown` : ''})`,
         );
       }
     } else if (receiptRows) {
@@ -625,6 +636,11 @@ export const harvestingIncomeTool = defineTool({
       const dataRows = csv.split('\n').length - 2;
       lines.push(
         `CSV: ${plural(dataRows, 'data row')} (${granularity}) in the text block and in the csv field; the totals above are the same data.`,
+      );
+    }
+    if (networkReceipts > 0) {
+      lines.push(
+        `The network's share (${shares.networkPercentage}% of each block's harvest fee) goes to the network's fee sink account, which this account is; the fields count it as unknown.`,
       );
     }
     if (aggregate.unknownStatements > 0) {
@@ -648,7 +664,7 @@ export const harvestingIncomeTool = defineTool({
       `Wide ranges are read in chunks of about ${CHUNK_DAYS} days (${formatInteger(chunkBlocks)} blocks), halved down to about ${MIN_CHUNK_DAYS} days when the node times out on a chunk; the totals are the same as from one query.`,
       'Harvesting is probabilistic: income varies strongly from day to day, so short periods are not representative.',
       `Amounts are in ${label} only; no fiat conversion is applied.`,
-      "harvester = the share of the blocks this account harvested (directly or through a delegated node); beneficiary = the share paid to the account a harvesting node names as beneficiary, from blocks others harvested and, when this account is its own node's beneficiary, from its own blocks too; unknown = receipts whose share split was not recognised. Receipts are shares, not blocks: blocksHarvested and blocksBeneficiaryOnly count each block once.",
+      "harvester = the share of the blocks this account harvested (directly or through a delegated node); beneficiary = the share paid to the account a harvesting node names as beneficiary, from blocks others harvested and, when this account is its own node's beneficiary, from its own blocks too; unknown = receipts whose share split was not recognised, and the network's share, which only the network's fee sink account receives. Receipts are shares, not blocks: blocksHarvested and blocksBeneficiaryOnly count each block once.",
     );
 
     return {

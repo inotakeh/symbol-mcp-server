@@ -106,18 +106,17 @@ describe('symbol_delegation_diagnose', () => {
     const out = result.structuredContent as unknown as Output;
     expect(out.verdict).toBe('active');
     expect(out.checks.map((c) => c.id)).toEqual(EXPECTED_ORDER);
-    for (const id of EXPECTED_ORDER.slice(0, 10)) expect(statusOf(out, id)).toBe('ok');
-    // The captured transfer page holds no delegation request: informational warning, still active.
-    expect(statusOf(out, 'delegation_request_found')).toBe('warn');
+    for (const id of EXPECTED_ORDER) expect(statusOf(out, id)).toBe('ok');
     // The account delegates to the configured node: its node key is the node's public key.
     expect(out.account.keys).toMatchObject({ linked: LINKED, node: NODE_KEY });
     expect(out.node).toEqual({ configuredNodePublicKey: NODE_KEY, unlockedCount: 15 });
     expect(out.recentHarvest).toMatchObject({ receipts: 1, lastHeight: 5764879 });
-    expect(out.summary.split('\n')[0]).toBe(`delegated harvesting: active (${ADDRESS}).`);
-    expect(out.summary).toMatch(/delegation_request_found warn/);
-    // concise: ok checks carry no hint, others do.
-    expect(out.checks.filter((c) => c.status === 'ok').every((c) => c.hint === null)).toBe(true);
-    expect(out.checks.find((c) => c.status === 'warn')?.hint).toMatch(/top-level transfers/);
+    // Nothing warns, so the summary is the verdict and the harvested blocks.
+    expect(out.summary).toMatch(
+      /^delegated harvesting: active \(NCV5HR.*\)\.\n- harvested 1 block in the last 7 days; newest at height 5,764,879 \(.*\)\.$/,
+    );
+    // concise: ok checks carry no hint.
+    expect(out.checks.every((c) => c.hint === null)).toBe(true);
     expect(delegationDiagnoseTool.outputSchema.safeParse(out).success).toBe(true);
     expect(JSON.parse(result.text)).toEqual(out);
     expect(new Set(server.requests.map((u) => u.host))).toEqual(new Set([TEST_NODE_HOST]));
@@ -135,6 +134,59 @@ describe('symbol_delegation_diagnose', () => {
     expect(search?.searchParams.get('signerPublicKey')).toBe(PUBLIC_KEY);
     expect(search?.searchParams.get('type')).toBe('16724');
     expect(search?.searchParams.get('recipientAddress')).toMatch(/^N[A-Z2-7]{38}$/);
+  });
+
+  describe('delegation_request_found without a request', () => {
+    // The captured transfer page holds no delegation request. The fixture account is the main
+    // account of the fixture node: its public key is the publicKey of /node/info.
+    const requestCheck = (out: Output) =>
+      out.checks.find((c) => c.id === 'delegation_request_found');
+    /** /node/info of a node that belongs to someone else, with the same transport key. */
+    const otherOwner = () => ({
+      ...fixture<Record<string, unknown>>('mainnet/node-info.json'),
+      publicKey: H('fixture:other-node-main-key'),
+    });
+
+    it("needs none for the node's own main account, whose linked key is unlocked", async () => {
+      server = await startTestServer();
+      const result = await server.callTool('symbol_delegation_diagnose', {
+        account: ADDRESS,
+        format: 'detailed',
+      });
+      const out = result.structuredContent as unknown as Output;
+      expect(requestCheck(out)).toEqual({
+        id: 'delegation_request_found',
+        status: 'ok',
+        detail: `No persistent delegation request to ${TEST_NODE_HOST} found, and none is needed: this is the node's own main account (the publicKey of /node/info), and the node has its linked key unlocked.`,
+        hint: 'A node harvests for its own main account with the key in its own configuration; only other accounts ask for it with a delegation request.',
+      });
+    });
+
+    it('warns, still active, for the account of anyone else', async () => {
+      server = await startTestServer({ routes: routes({ 'GET /node/info': otherOwner() }) });
+      const result = await server.callTool('symbol_delegation_diagnose', { account: ADDRESS });
+      const out = result.structuredContent as unknown as Output;
+      expect(out.verdict).toBe('active');
+      for (const id of EXPECTED_ORDER.slice(0, 10)) expect(statusOf(out, id)).toBe('ok');
+      expect(requestCheck(out)).toMatchObject({
+        status: 'warn',
+        detail: expect.stringMatching(/^No persistent delegation request to .* among the newest/),
+        hint: expect.stringMatching(/top-level transfers/),
+      });
+      expect(out.summary).toMatch(/^- delegation_request_found warn: /m);
+      // concise: only the check that is not ok carries a hint.
+      expect(out.checks.filter((c) => c.hint !== null)).toEqual([requestCheck(out)]);
+    });
+
+    it("warns for the node's own main account while its linked key is not unlocked", async () => {
+      server = await startTestServer({
+        routes: routes({ 'GET /node/unlockedaccount': { unlockedAccount: [] } }),
+      });
+      const result = await server.callTool('symbol_delegation_diagnose', { account: ADDRESS });
+      const out = result.structuredContent as unknown as Output;
+      expect(statusOf(out, 'unlocked_on_node')).toBe('fail');
+      expect(requestCheck(out)?.status).toBe('warn');
+    });
   });
 
   it('finds the delegation request transfer and includes hints for every check when detailed', async () => {
@@ -452,6 +504,116 @@ describe('symbol_delegation_diagnose', () => {
       expect(out.summary.split('\n')[0]).toBe(`delegated harvesting: cannot verify (${ADDRESS}).`);
       expect(out.summary).toMatch(/^- could not verify: recent_harvest\.$/m);
       expect(out.summary).not.toMatch(/- harvested/);
+    });
+
+    describe('when the blocks stop', () => {
+      const TIP = 5_763_675;
+      /** Own blocks at an even pace, newest first: the newest one `gap` blocks below the tip. */
+      const steady = (count: number, step: number, gap: number) =>
+        Array.from({ length: count }, (_, i) => ownBlock(TIP - gap - i * step));
+
+      it('warns when the gap has a chance below 1 in 10,000 at the pace before it', async () => {
+        // 57 blocks in about 5.8 of the 7 days, then none for 3,300 blocks.
+        const out = await diagnose(steady(57, 295, 3_300));
+        expect(recentCheck(out)).toEqual({
+          id: 'recent_harvest',
+          status: 'warn',
+          detail: expect.stringMatching(
+            /^Harvested 57 blocks in the last 7 days, but none since height 5,760,375 \(2026-09-\S+\): 3,300 blocks, about 27\.\d h\. At a steady pace the chance of a gap this long is below 1 in 10,000\.$/,
+          ),
+          hint: expect.stringMatching(
+            /which chance hardly explains\. Check that the node it delegates to is running, in sync and on time \(symbol_node_status checks the configured node\)/,
+          ),
+        });
+        expect(out.recentHarvest).toMatchObject({ days: 7, receipts: 57, lastHeight: TIP - 3_300 });
+        // Every step still passes, so the verdict stays; the summary says it once.
+        expect(out.verdict).toBe('active');
+        expect(out.summary).toMatch(/^- recent_harvest warn: Harvested 57 blocks/m);
+        expect(out.summary.match(/arvested 57 blocks/g)).toHaveLength(1);
+      });
+
+      it('is ok again with one new block, and after a gap that chance explains', async () => {
+        const resumed = await diagnose([ownBlock(TIP - 20), ...steady(57, 295, 3_300)]);
+        expect(recentCheck(resumed)).toMatchObject({
+          status: 'ok',
+          detail: expect.stringMatching(
+            /^Harvested 58 blocks in the last 7 days; newest at height/,
+          ),
+        });
+        expect(resumed.summary).toMatch(/^- harvested 58 blocks in the last 7 days;/m);
+        await server?.close();
+        // 2,700 blocks (22.5 hours) at the same pace: about 3 in 10,000.
+        const shorter = await diagnose(steady(57, 295, 2_700));
+        expect(recentCheck(shorter)?.status).toBe('ok');
+      });
+
+      it('does not warn for an account that harvests rarely', async () => {
+        // 5 blocks in the first 4 days, none in the last 3.
+        const out = await diagnose(steady(5, 2_500, 8_640));
+        expect(recentCheck(out)?.status).toBe('ok');
+      });
+
+      it('ends the gap at a newer block whose split was not recognised', async () => {
+        const out = await diagnose([unrecognisedBlock(TIP - 100), ...steady(57, 295, 3_300)]);
+        expect(recentCheck(out)).toMatchObject({
+          status: 'ok',
+          detail: expect.stringMatching(
+            /newest at height 5,760,375 .* Not counted: 1 block in which/,
+          ),
+        });
+        await server?.close();
+        // An unrecognised block before the gap changes nothing, and is still named.
+        const before = await diagnose([
+          ...steady(57, 295, 3_300),
+          unrecognisedBlock(TIP - 3_300 - 57 * 295),
+        ]);
+        expect(recentCheck(before)).toMatchObject({
+          status: 'warn',
+          detail: expect.stringMatching(/below 1 in 10,000\. Not counted: 1 block in which/),
+        });
+      });
+
+      it('does not take the beneficiary share of a later block for a harvested one', async () => {
+        const out = await diagnose([beneficiaryOnlyBlock(TIP - 100), ...steady(57, 295, 3_300)]);
+        expect(recentCheck(out)?.status).toBe('warn');
+      });
+
+      it('points to the earlier check when one fails', async () => {
+        server = await startTestServer({
+          routes: routes({
+            'GET /statements/transaction': page(...steady(57, 295, 3_300)),
+            'GET /node/unlockedaccount': { unlockedAccount: [] },
+          }),
+        });
+        const result = await server.callTool('symbol_delegation_diagnose', { account: ADDRESS });
+        const out = result.structuredContent as unknown as Output;
+        expect(out.verdict).toBe('not_active');
+        expect(recentCheck(out)).toMatchObject({
+          status: 'warn',
+          hint: 'An earlier check fails, which explains why the account stopped harvesting; fix that first.',
+        });
+      });
+
+      it('judges only the part that was read when the page limit cuts the window', async () => {
+        // 2,000 own blocks, one every 9: the newest 18,000 of about 20,160 blocks are read. A gap
+        // of 88 blocks is long for that part (1 in 17,000), not for the whole window (1 in 6,300).
+        const all = steady(2_000, 9, 88);
+        server = await startTestServer({
+          routes: routes({
+            'GET /statements/transaction': (_request: Request, url: URL) => {
+              const pageNumber = Number(url.searchParams.get('pageNumber'));
+              return jsonResponse(page(...all.slice((pageNumber - 1) * 100, pageNumber * 100)));
+            },
+          }),
+        });
+        const result = await server.callTool('symbol_delegation_diagnose', { account: ADDRESS });
+        const out = result.structuredContent as unknown as Output;
+        expect(out.recentHarvest?.receipts).toBe(2_000);
+        expect(recentCheck(out)).toMatchObject({
+          status: 'warn',
+          detail: expect.stringMatching(/: 88 blocks, about 4\d(\.\d)? min\. At a steady pace/),
+        });
+      });
     });
 
     it('describes a truncated window as a lower bound over statements', async () => {

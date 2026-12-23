@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approximateDuration,
   dateToNetworkTimestamp,
   estimateDateAtHeight,
   formatInstant,
@@ -86,6 +87,20 @@ describe('formatting', () => {
   it('validates IANA zones', () => {
     expect(isValidTimeZone('Asia/Tokyo')).toBe(true);
     expect(isValidTimeZone('Mars/Olympus')).toBe(false);
+  });
+});
+
+describe('approximateDuration', () => {
+  it('gives minutes, hours or days with at most one decimal, and nothing under two minutes', () => {
+    expect(approximateDuration(119.9)).toBeNull();
+    expect(approximateDuration(120)).toBe('about 2 min');
+    expect(approximateDuration(205)).toBe('about 3.4 min');
+    // The unit is chosen after rounding: 119.95 minutes is 2 h, not 120 min.
+    expect(approximateDuration(119.95 * 60)).toBe('about 2 h');
+    expect(approximateDuration(25 * 3_600)).toBe('about 25 h');
+    expect(approximateDuration(47.95 * 3_600)).toBe('about 2 days');
+    expect(approximateDuration(3.1 * 86_400)).toBe('about 3.1 days');
+    expect(approximateDuration(1_500 * 86_400)).toBe('about 1,500 days');
   });
 });
 

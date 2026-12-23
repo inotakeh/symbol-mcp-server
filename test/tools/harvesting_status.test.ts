@@ -135,7 +135,7 @@ describe('symbol_harvesting_status, mode current (the default)', () => {
       stateFile: null,
       notes: [
         "The unlocked list (/node/unlockedaccount) is the node's own report and is not backed by chain data.",
-        'Keys are remote (linked) harvesting keys; the delegators’ main accounts cannot be identified from them.',
+        "Keys are remote (linked) harvesting keys, not main accounts. To see whose a key is, call symbol_account_get with it: supplementalPublicKeys.linked is the main account's public key while the two are linked.",
         'Right after a node restart the unlocked count can be 0 or low for a while, until delegations are re-activated.',
         'Mode current compares nothing. Call again with mode "compare" to see how the list changed since the last stored snapshot, or "compare_and_save" to store the current list as well; both need SYMBOL_STATE_DIR.',
       ],

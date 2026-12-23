@@ -46,6 +46,38 @@ export function classifyHarvesterBalance(
   return 'within';
 }
 
+/**
+ * The recent_harvest check warns when the gap since the newest harvested block has a chance below
+ * 1 in this many at a steady pace. A policy constant, not a network constant.
+ */
+export const GAP_WARN_ONE_IN = 10_000;
+
+/**
+ * The chance of a gap at least as long as the one from `lastHeight` to `toHeight`, given the number
+ * of blocks harvested in `fromHeight`..`toHeight`. While the importance of an account stays the
+ * same, each block it harvests is equally likely to be any block of the window, so all of them lie
+ * at `lastHeight` or below with the chance (part of the window up to lastHeight) ^ blocks.
+ *
+ * The more blocks an account harvests, the shorter the gap that stands out: at 67 blocks in 7 days
+ * it takes about a day. An account at a pace of fewer than about 25 blocks per window practically
+ * never reaches GAP_WARN_ONE_IN, because a stop also lowers the count; for such an account the
+ * check warns when the window holds no block at all.
+ *
+ * 1 (nothing to judge) without a block, or when the newest one is at the end of the window or
+ * above it (harvested while the account was being read).
+ */
+export function harvestGapChance(input: {
+  readonly fromHeight: number;
+  readonly toHeight: number;
+  readonly lastHeight: number;
+  readonly blocks: number;
+}): number {
+  const window = input.toHeight - input.fromHeight + 1;
+  const upToLast = input.lastHeight - input.fromHeight + 1;
+  if (input.blocks < 1 || window < 1 || upToLast >= window) return 1;
+  return (Math.max(0, upToLast) / window) ** input.blocks;
+}
+
 /** Height of the next importance recalculation: the next multiple of `importanceGrouping`. */
 export function nextImportanceRecalculationHeight(
   currentHeight: number,

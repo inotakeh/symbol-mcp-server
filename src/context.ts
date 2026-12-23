@@ -1,7 +1,8 @@
 /**
  * Per-process application context shared by all tools: configuration, the REST client, the
- * verified network, and what we cache: network properties + currency metadata (once per
- * process) and namespace lookups for account arguments (one block time; see getNamespaceInfo).
+ * verified network (once per process; see ensureNetwork), and what we cache: network properties +
+ * currency metadata (once per process) and namespace lookups for account arguments (one block
+ * time; see getNamespaceInfo).
  */
 import { RestClient } from './client/rest.js';
 import {
@@ -48,20 +49,58 @@ interface CachedNamespace {
 }
 
 export class AppContext {
+  private verifiedNetwork: ResolvedNetwork | null;
+  private networkPromise: Promise<ResolvedNetwork> | undefined;
   private networkDataPromise: Promise<NetworkData> | undefined;
   private referenceClientList: RestClient[] | undefined;
   private readonly namespaceCache = new Map<string, CachedNamespace>();
 
+  /** `network` is null as long as the node has not been asked: ensureNetwork verifies it. */
   constructor(
     readonly config: Config,
     readonly rest: RestClient,
-    readonly network: ResolvedNetwork,
+    network: ResolvedNetwork | null,
     readonly serverVersion: string,
     private readonly clock: () => Date = () => new Date(),
-  ) {}
+    private readonly onNetworkVerified: (network: ResolvedNetwork) => void = () => {},
+  ) {
+    this.verifiedNetwork = network;
+  }
 
   now(): Date {
     return this.clock();
+  }
+
+  /**
+   * The verified network. No tool runs before ensureNetwork has succeeded (`execute` in
+   * tools/_shared.ts), so reading it earlier is a programming error.
+   */
+  get network(): ResolvedNetwork {
+    if (this.verifiedNetwork === null) {
+      throw new Error("the node's network was read before it was verified");
+    }
+    return this.verifiedNetwork;
+  }
+
+  /**
+   * Verifies the node's network (resolveNetwork) unless that is done already. A success holds for
+   * the life of the process. A failure is thrown and not kept, so the next call asks the node
+   * again; calls that arrive while the node is being asked share that one request.
+   */
+  async ensureNetwork(): Promise<ResolvedNetwork> {
+    if (this.verifiedNetwork !== null) return this.verifiedNetwork;
+    if (!this.networkPromise) {
+      this.networkPromise = resolveNetwork(this.rest, this.config)
+        .then((network) => {
+          this.verifiedNetwork = network;
+          this.onNetworkVerified(network);
+          return network;
+        })
+        .finally(() => {
+          this.networkPromise = undefined;
+        });
+    }
+    return this.networkPromise;
   }
 
   instant(date: Date): Instant {
@@ -216,10 +255,35 @@ export class AppContext {
   }
 }
 
+export interface ContextOptions {
+  readonly clock?: (() => Date) | undefined;
+  /** Called once, when the node's network has been verified. */
+  readonly onNetworkVerified?: ((network: ResolvedNetwork) => void) | undefined;
+}
+
 /**
- * Start-up sequence shared by the MCP server and the CLI check: read the environment, build the
- * REST client, verify the node's network. Throws ConfigError, NetworkVerificationError or
- * RestError; the caller decides how to report them.
+ * Reads the environment and builds the REST client and the context, without asking the node
+ * anything: the network is still to be verified (ensureNetwork). Throws ConfigError.
+ */
+export function buildAppContext(
+  env: Readonly<Record<string, string | undefined>>,
+  serverName: string,
+  version: string,
+  options: ContextOptions = {},
+): AppContext {
+  const config = loadConfig(env);
+  const rest = new RestClient({
+    baseUrl: config.nodeUrl,
+    timeoutMs: config.requestTimeoutMs,
+    userAgent: `${serverName}/${version}`,
+  });
+  return new AppContext(config, rest, null, version, options.clock, options.onNetworkVerified);
+}
+
+/**
+ * Start-up of the CLI check: buildAppContext, then verify the node's network. Throws ConfigError,
+ * NetworkVerificationError or RestError; the caller decides how to report them. The MCP server
+ * starts without a node that cannot be read (startServerContext in startup.ts).
  */
 export async function createAppContext(
   env: Readonly<Record<string, string | undefined>>,
@@ -227,12 +291,7 @@ export async function createAppContext(
   version: string,
   clock?: () => Date,
 ): Promise<AppContext> {
-  const config = loadConfig(env);
-  const rest = new RestClient({
-    baseUrl: config.nodeUrl,
-    timeoutMs: config.requestTimeoutMs,
-    userAgent: `${serverName}/${version}`,
-  });
-  const network = await resolveNetwork(rest, config);
-  return new AppContext(config, rest, network, version, clock);
+  const ctx = buildAppContext(env, serverName, version, { clock });
+  await ctx.ensureNetwork();
+  return ctx;
 }

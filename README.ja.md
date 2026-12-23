@@ -144,6 +144,11 @@ SYMBOL_NODE_URL=https://<node-host>:3001 node dist/index.js
 symbol-mcp-server <version>: mainnet via <node-host>:3001, timezone Asia/Tokyo
 ```
 
+そのときノードを読めなくても（停止中、起動の途中など）、サーバーは起動します。ツールは使える状態で並び、
+呼び出すたびにノードへ問い合わせ直して、ノードが応答するまでは、読めなかった理由を答えます。ノードが戻れば、
+再起動しなくてもツールは動きます。設定が間違っている場合と、ノードが `SYMBOL_NETWORK` と別のネットワークの
+場合は、これまでどおり起動が失敗します。
+
 ### Claude Desktop
 
 `claude_desktop_config.json` に追加します。npm パッケージを使う場合:
@@ -303,12 +308,12 @@ Windows で `npx` を起動できないクライアントでは、`"command": "n
 | `symbol_fee_estimate` | `transactionSizeBytes`（任意） | ノードの現在の乗数から算出した slow / average / median / fast の手数料目安（XYM）。サイズを渡さなければ、モザイク 1 個と ASCII 20 文字のメッセージの転送（197 バイト）として計算します。転送のサイズは 160 バイト + モザイク 1 個につき 16 バイト + 平文メッセージ（種別の 1 バイト + 本文の UTF-8 バイト数。日本語はたいてい 1 文字 3 バイト）です。暗号化メッセージは本文より大きくなります。この数え方はアグリゲートには使えません。署名も送信もしません。 |
 | `symbol_address_parse` | `value`（アドレス、公開鍵、またはネームスペース名） | オフライン検証: チェックサム、ネットワークバイト、base32 / hex / ハイフン区切り形式、公開鍵から導出したアドレス。ネームスペース名はノードでアドレスエイリアスに解決します。 |
 | `symbol_time_convert` | `height` / `epoch` / `timestamp` のいずれか 1 つ | 高さ、確定エポック、ネットワークタイムスタンプ、実時刻の相互変換。過去は実測、将来は推定（その旨を明記）。 |
-| `symbol_harvesting_status` | `mode`（`current` / `compare` / `compare_and_save` / `save_only`）, `format` | 設定ノードで解錠中の委任ハーベスター: いま何件か、ハーベスティングの残高制限と受益者割合。`current`（既定）はノードを読むだけで、鍵の一覧は `format: detailed` で出ます。ほかの mode は、前回保存したスナップショットより増えたか減ったかを答えます: 追加・削除されたリモート鍵、件数の差分、直近 30 日のスナップショットの最小・最大・平均。スナップショットは `SYMBOL_STATE_DIR` 配下にノードごと 1 ファイル。未設定なら現在の一覧だけを返し「比較不可」と明記。`compare` は読むだけ、`compare_and_save` は今回分も保存、`save_only` は比較せず保存。1 つのアカウントについて（linked キーがこのノードで解錠されているか、残高が制限の範囲内か）は `symbol_delegation_diagnose` を使います。 |
+| `symbol_harvesting_status` | `mode`（`current` / `compare` / `compare_and_save` / `save_only`）, `format` | 設定ノードで解錠中の委任ハーベスター: いま何件か、ハーベスティングの残高制限と受益者割合。`current`（既定）はノードを読むだけで、鍵の一覧は `format: detailed` で出ます。ほかの mode は、前回保存したスナップショットより増えたか減ったかを答えます: 追加・削除されたリモート鍵、件数の差分、直近 30 日のスナップショットの最小・最大・平均。スナップショットは `SYMBOL_STATE_DIR` 配下にノードごと 1 ファイル。未設定なら現在の一覧だけを返し「比較不可」と明記。`compare` は読むだけ、`compare_and_save` は今回分も保存、`save_only` は比較せず保存。リモート鍵がどのアカウントのものかは、その鍵を `symbol_account_get` に渡すと分かります（`supplementalPublicKeys.linked` がメインアカウントの公開鍵）。1 つのアカウントについて（linked キーがこのノードで解錠されているか、残高が制限の範囲内か）は `symbol_delegation_diagnose` を使います。 |
 | `symbol_network_compare` | なし | 自ノードと `SYMBOL_REFERENCE_NODES` の高さ・確定高さ、最良ノードとの差、`lagging` フラグ。参照ノード未設定時はその旨と対処を案内し、どの参照ノードとも比較できなかったときはそう伝える。 |
 | `symbol_harvesting_income` | `account`, `fromDate` + `toDate` または `fromHeight` + `toHeight`, `granularity`, `format`, `output` | 期間内に受け取ったハーベスト報酬: 件数と XYM 合計（サーバー側で整数のまま合算）、harvester / beneficiary / unknown の内訳、ブロックの数（`blocksHarvested`: 自分でハーベストしたブロック、`blocksBeneficiaryOnly`: 他のアカウントがハーベストし beneficiary の取り分だけを受け取ったブロック）、`SYMBOL_TIMEZONE`（未指定なら UTC）の日付ごとの集計、またはレシート一覧。日付はブロックのタイムスタンプから高さに解決。`granularity: monthly` で暦月ごと（年次の質問向け）、`output: csv` で表計算向けの CSV テキスト（JSON も併せて返す）。1 年以上を 1 回で指定してよい（約 90 日分ずつに分割して取得。`fetch` にチャンク数・再試行数・ページ数）。 |
 | `symbol_transaction_status` | `transactionHashes`（配列、1〜20 件） | 各トランザクションの現在の状態: confirmed（高さ付き）/ unconfirmed / partial（署名待ち）/ failed（ノードのコードとその意味付き）/ not_found。バッチ全体を 1 リクエストで照会。 |
 | `symbol_finality_participation` | `account`, `epoch`（任意、既定は最新の確定エポック）, `epochs`（1〜20、既定 1）, `format` | アカウントの Voting キーが各エポックのファイナリティ proof に実際に署名したか: participated（prevote と precommit の両方）/ missed（署名しなかったステージ付き）/ no_active_key / unavailable。ステージごとの署名数（proof が 1 つのステージを複数のメッセージグループに分けていても 1 ステージとして扱い、どのグループの署名でも署名済みと数える）と、現在のエポックをカバーする鍵が無い／現在のエポックが missed のときの警告（過去のエポックでは警告しない）。 |
-| `symbol_delegation_diagnose` | `account`, `recentDays`（1〜30、既定 7）, `format` | 委任ハーベストが有効か、無効ならどこで止まっているか: アカウントの存在、ハーベスト残高制限、importance（0 なら次の再計算までのブロック数）、linked / VRF / node の各鍵、node 鍵と設定ノードの `nodePublicKey` の一致、そのノードでの解錠、accountType、直近 N 日のハーベスト実績、ノード宛の委任要求トランザクション。判定は `active` / `not_active` / `cannot_verify`（別ノードへの委任はここからは確認できない）。 |
+| `symbol_delegation_diagnose` | `account`, `recentDays`（1〜30、既定 7）, `format` | 委任ハーベストが有効か、無効ならどこで止まっているか: アカウントの存在、ハーベスト残高制限、importance（0 なら次の再計算までのブロック数）、linked / VRF / node の各鍵、node 鍵と設定ノードの `nodePublicKey` の一致、そのノードでの解錠、accountType、直近 N 日のハーベスト実績（0 件のときと、続いていたハーベストが止まったときに警告。週 70 ブロックほどのアカウントなら、止まって 1 日ほどで警告）、ノード宛の委任要求トランザクション（ノード自身のメインアカウントには不要）。判定は `active` / `not_active` / `cannot_verify`（別ノードへの委任はここからは確認できない）。 |
 | `symbol_version_drift` | `format` | 設定ノードのバージョンがネットワークの多数派から取り残されていないか: ノードが知るピアと参照ノードのバージョン分布、多数派の版、自ノードより新しい版の割合。判定は `ok` / `behind`（多数派より古い、または新しい版が半数以上）/ `far_behind`（75% 以上が新しい。接続を拒否され始める可能性）/ `unknown`（使えるピアが無い、または自ノードが自分の版を報告しない）。まだ版を報告していないピア（0.0.0.0）は版として数えず、`sample.unknownVersion` に別に数えます。ピアの host や鍵は出力しません。 |
 | `symbol_account_rank` | `account`（任意）, `mosaic`（任意。hex id かエイリアス名、既定は XYM）, `top`（1〜100、既定 20）, `maxRank`（100〜5000、既定 1000）, `format` | あるアカウントがモザイクの保有量で何番目か、上位は誰か（エクスプローラのリッチリスト相当）: アカウントの残高・供給量に対する割合（小数 4 桁、整数演算）・順位、上位 N 件の残高と割合、上位 N 件の合計割合。保有者は `GET /accounts?orderBy=balance` から 100 件ずつ逐次読み、見つかるか `maxRank` に達するまで続けます（達したら `rankBeyond` に出ます）。`account` を省略すると上位一覧だけ。同額の順序はノード依存で、取引所・財団などのラベルは付けません。 |
 | `symbol_holdings_value` | `account`, `unitPrice`（10 進文字列。例 `"12.34"`）, `currency`（大文字 3〜6 文字）, `priceSource`（任意）, `priceAsOf`（任意）, `mosaic`（任意。既定は XYM）, `decimals`（任意。0〜12）, `format` | **呼び出し側が与えた単価**で、アカウントのモザイク残高がいくらになるか: 残高、正規化した単価、丸め前の積、四捨五入（half up）した積。すべて整数演算。丸める桁は Intl（Unicode CLDR）がその通貨に与える桁（JPY 0、USD 2、KWD 3、CLF 4）です。CLDR は一部の通貨で ISO 4217 と異なり（HUF・IDR・IQD・IRR は CLDR では 0 桁。ISO 4217 では IQD が 3 桁、ほかは 2 桁）、桁はサーバーを動かす Node.js に依存するので、固定したいときは `decimals` を渡してください。Intl が知らないコード（BTC、USDT）は丸めず、0 でない値が丸めで 0 になる場合も丸めません。どの規則を使ったかは `value.decimalsSource` に出ます。サーバーは価格を取得も検証もしません。`priceSource` / `priceAsOf` は、チェーン上の文字列と同じく制御文字などを除去してから出力に echo され（`priceAsOf` は日付かどうかだけを確かめます）、答えに出所が残ります。税務計算ではなく、手数料・スプレッド・税は含みません。 |
@@ -588,7 +593,7 @@ MCP サーバーと `check` コマンドが何を送り、誰が受け取り、�
   消せば、サーバーが残したスナップショットはすべてなくなります。
 - **ログ。** サーバーと `check` がログとして書くのは、stderr の数行です。サーバーの起動時の 1 行（バージョン、
   ネットワーク、ノードのホスト。設定していれば、タイムゾーン、参照ノードの数、状態ディレクトリ）、起動の失敗、
-  引数の誤り、MCP ホストとの接続のエラー、想定外のエラー、日付として表示できないノードの時刻の行、`check` の
+  ノードを読めないままの起動、引数の誤り、MCP ホストとの接続のエラー、想定外のエラー、日付として表示できないノードの時刻の行、`check` の
   診断の行です。ログファイルは作らず、上のスナップショットのほかに、ツールの呼び出しは記録しません。
   stderr をどう扱うかは、起動したプログラムが決めます（[トラブルシューティング](#トラブルシューティング)を参照）。
 - **`check --cert`。** 指定した証明書ファイルは、コマンドを実行したマシンで読み、その内容は保存も送信もしません。
@@ -692,7 +697,8 @@ MCP サーバーと `check` コマンドが何を送り、誰が受け取り、�
 
 ## トラブルシューティング
 
-起動時のエラーは `symbol-mcp-server failed to start:` で始まる 1 行として stderr に出ます。MCP ホストは stderr を
+起動時のエラーは `symbol-mcp-server failed to start:` で始まる 1 行として stderr に出ます。ノードを読めなかった
+だけのときは、サーバーは起動し、その行には `started without the node` と理由が出ます。MCP ホストは stderr を
 ログに残します（Claude Desktop: macOS は `~/Library/Logs/Claude/mcp*.log`、Windows は `%APPDATA%\Claude\logs`）。
 同じコマンドをターミナルで実行しても表示されます。
 
@@ -702,8 +708,9 @@ MCP サーバーと `check` コマンドが何を送り、誰が受け取り、�
 | `SYMBOL_NODE_URL must use https://` または `SYMBOL_NODE_URL must start with https://` | ノードの `https://` の URL（通常 3001 番ポート）を指定してください。`http://` は `localhost` / `127.0.0.1` / `[::1]` のみ使えます。 |
 | `SYMBOL_NETWORK=mainnet but node <host> is on testnet` | ノードが別のネットワークです。`SYMBOL_NODE_URL` を目的のネットワークのノードに変えるか、`SYMBOL_NETWORK` を直してください。 |
 | `Node <host> reports an unknown network` | ノードの generationHashSeed が Symbol の mainnet でも testnet でもありません（プライベートネットワークや NEM NIS1 のノード）。Symbol の mainnet / testnet のノードを使ってください。 |
-| 起動時の `<host> did not answer /node/info within 10000 ms` / `could not reach <host> for /node/info`、ツールの `Node <host> did not answer … within … ms` / `Could not connect to node <host>` | ノードが停止・過負荷か、ポートが違います（https は 3001）。nodewatch で別のノードを選ぶか、遅いノードなら `SYMBOL_REQUEST_TIMEOUT_MS`（最大 600000）で待ち時間を延ばしてください。 |
-| 起動時の `<host> answered /node/info with a redirect (HTTP 301), which is not followed`、ツールの `Node <host> answered … with a redirect` | URL の先がリダイレクトを返しています（http から https へ、プロキシ、パスの移動など）。リダイレクトは追わず、転送先にも接続しません。`SYMBOL_NODE_URL` にはノードの REST API の URL（通常 `https://<node-host>:3001`）を直接指定してください。 |
+| 起動時の行の `<host> did not answer /node/info within 10000 ms` / `could not reach <host> for /node/info`、ツールの `Node <host> did not answer … within … ms` / `Could not connect to node <host>` | ノードが停止・過負荷か、ポートが違います（https は 3001）。nodewatch で別のノードを選ぶか、遅いノードなら `SYMBOL_REQUEST_TIMEOUT_MS`（最大 600000）で待ち時間を延ばしてください。ノードが応答するようになれば、再起動しなくてもツールは動きます（設定を変えたときは再起動が必要です）。 |
+| ツールの `<host> has no /node/info, so it does not look like the REST API of a Symbol node` | URL の先は応答していますが、Symbol ノードの REST API ではありません。`SYMBOL_NODE_URL` のホストとポート（パスを付けている場合はパスも）を確認してください。 |
+| 起動時の行の `<host> answered /node/info with a redirect (HTTP 301), which is not followed`、ツールの `Node <host> answered … with a redirect` | URL の先がリダイレクトを返しています（http から https へ、プロキシ、パスの移動など）。リダイレクトは追わず、転送先にも接続しません。`SYMBOL_NODE_URL` にはノードの REST API の URL（通常 `https://<node-host>:3001`）を直接指定してください。 |
 | ツールの `Node <host> does not provide the endpoint … (no such route)`（`check` では `hint:` の行に出ます） | ノードが、そのパスのルートは無いと答えました。このサーバーには API ノードの REST API が必要です。考えられる原因は、ノードが Light REST（`/node` と `/chain` の一部のエンドポイントだけを提供します。[ノードの選び方](#ノードの選び方)を参照）しか提供していないか、そのエンドポイントが無いバージョンの catapult-rest を動かしているかです。`SYMBOL_NODE_URL` に、バージョンが最新の API ノード（たとえば nodewatch で選んだもの）の REST URL を指定してください。バージョンが最新の API ノードでも同じ答えになる場合は、このサーバーのバグです。ツール名を添えて報告してください。 |
 | ツールの `Node <host> answered HTTP 429 for …`（または 503） | ノードがリクエストの数を制限しているか、過負荷です。時間をおいて再試行してください。多くのページを読む呼び出し（大きな `maxRank` の `symbol_account_rank`、長い期間の `symbol_harvesting_income`）は、自分のノードか nodewatch で選んだ別のノードで使ってください。 |
 | Claude Desktop に `symbol_*` ツールが出ない | バンドル（.mcpb）の場合: 拡張機能の設定を開いてください。**Symbol node URL** が空のあいだは起動しません。JSON で設定した場合: Claude Desktop は起動時にしか設定を読みません。完全に終了して（ウィンドウを閉じるだけでは不十分）起動し直してください。それでも出なければ、上のログで `failed to start` の行を探し、JSON が正しいか確認してください。 |

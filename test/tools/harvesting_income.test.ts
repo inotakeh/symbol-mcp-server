@@ -233,27 +233,24 @@ describe('symbol_harvesting_income', () => {
     expect(result.text).toBe(JSON.stringify(sc, null, 2));
   });
 
-  it('names the blocks whose share split is not recognised in the Blocks line', async () => {
-    const me = '68ABD3C432290D37B428A3C3501AD7B5F3CD8B936BA14C53';
-    const other = `68${'A'.repeat(46)}`;
-    const sink = `68${'B'.repeat(46)}`;
-    const receipt = (amount: string, targetAddress: string) => ({
-      version: 1,
-      type: 8515,
-      targetAddress,
-      mosaicId: '6BED913FA20223F8',
-      amount,
-    });
-    const statementAt = (height: number, receipts: unknown[]) => ({
-      statement: { height: String(height), source: { primaryId: 0, secondaryId: 0 }, receipts },
-      id: `synthetic-${height}`,
-      meta: { timestamp: String(ANCHOR_TS + (height - ANCHOR_HEIGHT) * STEP_MS) },
-    });
-    const statements = [
-      statementAt(5_764_900, [receipt('70', other), receipt('25', me), receipt('5', sink)]),
-      statementAt(5_764_901, [receipt('60', me), receipt('35', other), receipt('5', sink)]),
-    ];
-    server = await startTestServer({
+  const ME_HEX = '68ABD3C432290D37B428A3C3501AD7B5F3CD8B936BA14C53';
+  const OTHER_HEX = `68${'A'.repeat(46)}`;
+  const PEER_HEX = `68${'B'.repeat(46)}`;
+  const receipt = (amount: string, targetAddress: string) => ({
+    version: 1,
+    type: 8515,
+    targetAddress,
+    mosaicId: '6BED913FA20223F8',
+    amount,
+  });
+  const statementAt = (height: number, receipts: unknown[]) => ({
+    statement: { height: String(height), source: { primaryId: 0, secondaryId: 0 }, receipts },
+    id: `synthetic-${height}`,
+    meta: { timestamp: String(ANCHOR_TS + (height - ANCHOR_HEIGHT) * STEP_MS) },
+  });
+  /** The tool's answer for a period with exactly these statements. */
+  async function incomeOf(statements: unknown[], args: Record<string, unknown> = {}) {
+    server ??= await startTestServer({
       routes: routes({
         'GET /statements/transaction': statementsRoute((pageNumber) =>
           pageNumber === 1 ? statements : [],
@@ -261,11 +258,28 @@ describe('symbol_harvesting_income', () => {
       }),
       now: NOW,
     });
-    const result = await server.callTool('symbol_harvesting_income', {
+    return server.callTool('symbol_harvesting_income', {
       account: ADDRESS,
       fromHeight: 5_764_879,
       toHeight: 5_767_496,
+      ...args,
     });
+  }
+
+  it('names the blocks whose share split is not recognised in the Blocks line', async () => {
+    const statements = [
+      statementAt(5_764_900, [
+        receipt('70', OTHER_HEX),
+        receipt('25', ME_HEX),
+        receipt('5', PEER_HEX),
+      ]),
+      statementAt(5_764_901, [
+        receipt('60', ME_HEX),
+        receipt('35', OTHER_HEX),
+        receipt('5', PEER_HEX),
+      ]),
+    ];
+    const result = await incomeOf(statements);
     expect(result.isError).toBe(false);
     const sc = result.structuredContent as Record<string, unknown>;
     expect(sc.totals).toMatchObject({
@@ -280,15 +294,84 @@ describe('symbol_harvesting_income', () => {
     expect(outputSchema?.safeParse(sc).success).toBe(true);
 
     // The monthly line names them too, so that its block counts add up.
-    const monthly = await server.callTool('symbol_harvesting_income', {
-      account: ADDRESS,
-      fromHeight: 5_764_879,
-      toHeight: 5_767_496,
-      granularity: 'monthly',
-    });
+    const monthly = await incomeOf(statements, { granularity: 'monthly' });
     expect(monthly.isError).toBe(false);
     expect(String(monthly.structuredContent?.summary).split('\n')[2]).toBe(
       '2026-09: 2 receipts, 0.000085 symbol.xym; 2 blocks: 0 harvested by this account, 1 by others, 1 not recognised (receipts 0 harvester / 1 beneficiary / 1 unknown)',
+    );
+  });
+
+  it("names the network's share of the fee sink account instead of an unrecognised split", async () => {
+    // The account is the network's fee sink here: 5 % of every block, whoever harvested it.
+    const paidToSink = [
+      statementAt(5_764_900, [
+        receipt('70', OTHER_HEX),
+        receipt('25', PEER_HEX),
+        receipt('5', ME_HEX),
+      ]),
+      statementAt(5_764_901, [receipt('95', OTHER_HEX), receipt('5', ME_HEX)]),
+    ];
+    const result = await incomeOf(paidToSink);
+    expect(result.isError).toBe(false);
+    const sc = result.structuredContent as Record<string, unknown>;
+    // The fields have no kind for it, so they keep counting it as unknown.
+    expect(sc.totals).toMatchObject({
+      receipts: 2,
+      receiptsUnknown: 2,
+      rawUnknown: '10',
+      blocks: 2,
+      blocksHarvested: 0,
+      blocksBeneficiaryOnly: 0,
+    });
+    expect(sc.unknownStatements).toBe(0);
+    const lines = String(sc.summary).split('\n');
+    expect(lines[0]).toMatch(
+      /: 2 harvest receipts totalling 0\.000010 symbol\.xym from 2 blocks \(harvester share 0\.000000 in 0 receipts, beneficiary share 0\.000000 in 0 receipts, network share 0\.000010 in 2 receipts\)\.$/,
+    );
+    expect(lines[1]).toBe(
+      "Blocks: 0 harvested by this account, 0 harvested by others that paid it only the beneficiary share (typically delegators on its node), 2 harvested by others that paid it only the network's share.",
+    );
+    expect(lines.at(-1)).toBe(
+      "The network's share (5% of each block's harvest fee) goes to the network's fee sink account, which this account is; the fields count it as unknown.",
+    );
+    expect(sc.summary).not.toMatch(/not recognised|does not match/);
+    expect(sc.notes).toContainEqual(
+      expect.stringContaining(
+        "unknown = receipts whose share split was not recognised, and the network's share, which only the network's fee sink account receives.",
+      ),
+    );
+    expect(outputSchema?.safeParse(sc).success).toBe(true);
+
+    const monthly = await incomeOf(paidToSink, { granularity: 'monthly' });
+    expect(String(monthly.structuredContent?.summary).split('\n')[2]).toBe(
+      "2026-09: 2 receipts, 0.000010 symbol.xym; 2 blocks: 0 harvested by this account, 0 by others, 2 by others for the network's share (receipts 0 harvester / 0 beneficiary / 2 network)",
+    );
+  });
+
+  it("keeps an unrecognised split apart from the network's share", async () => {
+    const result = await incomeOf([
+      statementAt(5_764_900, [
+        receipt('70', OTHER_HEX),
+        receipt('25', PEER_HEX),
+        receipt('5', ME_HEX),
+      ]),
+      statementAt(5_764_901, [
+        receipt('60', OTHER_HEX),
+        receipt('35', PEER_HEX),
+        receipt('5', ME_HEX),
+      ]),
+    ]);
+    const sc = result.structuredContent as Record<string, unknown>;
+    expect(sc.unknownStatements).toBe(1);
+    const lines = String(sc.summary).split('\n');
+    expect(lines[0]).toMatch(
+      /, network share 0\.000005 in 1 receipt, unknown 0\.000005 in 1 receipt\)\.$/,
+    );
+    expect(lines[1]).toMatch(
+      /, 1 harvested by others that paid it only the network's share, 1 not recognised\.$/,
+    );
+    expect(lines.at(-1)).toBe(
+      '1 statement had a share split that does not match 25% beneficiary / 5% network; those receipts are counted as unknown.',
     );
   });
 

@@ -11,7 +11,7 @@
 import type { CallToolResult, McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { RestError } from '../client/rest.js';
-import { REDIRECT_ADVICE } from '../config.js';
+import { NetworkVerificationError, REDIRECT_ADVICE } from '../config.js';
 import type { AppContext } from '../context.js';
 import { PropertyParseError } from '../domain/properties.js';
 import { sanitizeUntrusted, UntrustedText } from '../domain/sanitize.js';
@@ -152,7 +152,7 @@ export function maskIdentifier(value: string): string {
 }
 
 export function describeError(err: unknown, ctx: AppContext): string {
-  if (err instanceof ToolInputError) return err.message;
+  if (err instanceof ToolInputError || err instanceof NetworkVerificationError) return err.message;
   if (err instanceof RestError) {
     const host = ctx.rest.host;
     switch (err.kind) {
@@ -235,11 +235,35 @@ export function logUnexpectedError(err: unknown, context?: string): void {
   );
 }
 
+/**
+ * What a tool answers while the node's network is not verified yet, because the node could not be
+ * read when the server started and cannot be read now either. A 404 here is about the URL (there
+ * is no network to look anything up on), so it does not get the words of describeError. A node on
+ * the wrong network is refused with the message of its NetworkVerificationError alone.
+ */
+function unverifiedNodeText(err: unknown, ctx: AppContext): string {
+  if (!(err instanceof RestError)) return describeError(err, ctx);
+  const reason =
+    err.kind === 'not_found'
+      ? `${ctx.rest.host} has no ${err.path}, so it does not look like the REST API of a Symbol node. Set SYMBOL_NODE_URL to the node's REST API URL, usually https://<node-host>:3001.`
+      : describeError(err, ctx);
+  return `${reason} ${STARTED_WITHOUT_NODE_NOTE}`;
+}
+
+/** Added to every answer of a server that started without its node and still waits for it. */
+export const STARTED_WITHOUT_NODE_NOTE =
+  'This server started without the node and asks it again at every call, so no restart is needed once the node answers; only a changed setting needs one.';
+
 async function execute(
   tool: AnyToolDefinition,
   ctx: AppContext,
   args: Record<string, unknown>,
 ): Promise<CallToolResult> {
+  try {
+    await ctx.ensureNetwork();
+  } catch (err) {
+    return errorResult(unverifiedNodeText(err, ctx));
+  }
   try {
     const output = (await tool.run(ctx, args)) as Record<string, unknown>;
     return okResult(output, tool.renderText?.(output));

@@ -33,6 +33,11 @@ export interface ClassifiedReceipt {
   readonly receipt: Receipt;
   readonly amount: bigint;
   readonly kind: HarvestKind;
+  /**
+   * The network's share of a recognised split. Its kind is unknown, as the output has no kind for
+   * it; this tells it from a receipt whose split was not recognised.
+   */
+  readonly networkShare: boolean;
 }
 
 type Role = 'harvester' | 'beneficiary' | 'network';
@@ -58,9 +63,9 @@ function candidatePatterns(shares: HarvestShares): ReadonlyArray<ReadonlyArray<[
  * Receipts are sorted by amount (descending) and matched against the share pattern with the same
  * number of receipts; every amount must be within 1 percentage point of the statement total
  * (integer arithmetic: |amount*100 - total*pct| <= total). Any mismatch marks the whole statement
- * unknown. The network sink's receipt is reported as unknown too, but callers only keep receipts
- * addressed to the account being analysed, so it never reaches the totals unless that account is
- * the sink.
+ * unknown. The network sink's receipt is reported as unknown too, marked as networkShare; callers
+ * only keep receipts addressed to the account being analysed, so it reaches the totals only when
+ * that account is the sink.
  */
 export function classifyHarvestReceipts(
   receipts: readonly Receipt[],
@@ -83,7 +88,7 @@ export function classifyHarvestReceipts(
     const role = matches ? pattern?.[i]?.[0] : undefined;
     const kind: HarvestKind =
       role === 'harvester' ? 'harvester' : role === 'beneficiary' ? 'beneficiary' : 'unknown';
-    return { ...r, kind };
+    return { ...r, kind, networkShare: role === 'network' };
   });
 }
 
@@ -92,6 +97,8 @@ export interface HarvestRow {
   /** Wall-clock time of the block (epochAdjustment applied). */
   readonly time: Date;
   readonly kind: HarvestKind;
+  /** The network's share, which only the network's fee sink account receives (kind unknown). */
+  readonly networkShare: boolean;
   readonly raw: bigint;
 }
 
@@ -106,6 +113,11 @@ export interface HarvestTotals {
   harvester: KindTotals;
   beneficiary: KindTotals;
   unknown: KindTotals;
+  /**
+   * The part of `unknown` that is the network's share of a recognised split; nothing unless the
+   * account is the network's fee sink. Not an output field: the summary names it.
+   */
+  network: KindTotals;
   /** Blocks in which the account received at least one receipt. */
   blocks: number;
   /** Blocks the account harvested: it received the harvester share (one receipt per block). */
@@ -118,9 +130,14 @@ export interface HarvestTotals {
    */
   blocksBeneficiaryOnly: number;
   /**
+   * Blocks that paid the account only the network's share: those of others, when the account is
+   * the network's fee sink. Not an output field: the summary names them.
+   */
+  blocksNetworkOnly: number;
+  /**
    * Blocks whose share split was not recognised (all their receipts are unknown). Every block
-   * counts in exactly one of blocksHarvested, blocksBeneficiaryOnly and blocksUnrecognised. Not
-   * an output field: the summary names them.
+   * counts in exactly one of blocksHarvested, blocksBeneficiaryOnly, blocksNetworkOnly and
+   * blocksUnrecognised. Not an output field: the summary names them.
    */
   blocksUnrecognised: number;
   /**
@@ -172,9 +189,11 @@ function emptyTotals(): HarvestTotals {
     harvester: { receipts: 0, raw: 0n },
     beneficiary: { receipts: 0, raw: 0n },
     unknown: { receipts: 0, raw: 0n },
+    network: { receipts: 0, raw: 0n },
     blocks: 0,
     blocksHarvested: 0,
     blocksBeneficiaryOnly: 0,
+    blocksNetworkOnly: 0,
     blocksUnrecognised: 0,
     beneficiaryReceiptsInOwnBlocks: 0,
   };
@@ -196,6 +215,10 @@ function addBlock(totals: HarvestTotals, block: Block): void {
     totals.raw += row.raw;
     totals[row.kind].receipts += 1;
     totals[row.kind].raw += row.raw;
+    if (row.networkShare) {
+      totals.network.receipts += 1;
+      totals.network.raw += row.raw;
+    }
   }
   totals.blocks += 1;
   if (block.some((row) => row.kind === 'harvester')) {
@@ -205,6 +228,8 @@ function addBlock(totals: HarvestTotals, block: Block): void {
     ).length;
   } else if (block.some((row) => row.kind === 'beneficiary')) {
     totals.blocksBeneficiaryOnly += 1;
+  } else if (block.some((row) => row.networkShare)) {
+    totals.blocksNetworkOnly += 1;
   } else {
     totals.blocksUnrecognised += 1;
   }
@@ -270,10 +295,11 @@ export function aggregateHarvestIncome(
     const classified = classifyHarvestReceipts(harvestReceipts, options.shares);
     const mine = classified.filter((c) => c.receipt.targetAddress?.toUpperCase() === target);
     if (mine.length === 0) continue;
-    if (mine.some((c) => c.kind === 'unknown')) unknownStatements += 1;
+    if (mine.some((c) => c.kind === 'unknown' && !c.networkShare)) unknownStatements += 1;
     const height = Number(info.statement.height);
     const time = networkTimestampToDate(info.meta.timestamp, options.epochAdjustmentSeconds);
-    for (const c of mine) rows.push({ height, time, kind: c.kind, raw: c.amount });
+    for (const { kind, networkShare, amount } of mine)
+      rows.push({ height, time, kind, networkShare, raw: amount });
   }
 
   rows.sort((a, b) => a.height - b.height || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
