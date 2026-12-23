@@ -3,6 +3,8 @@ import {
   blocksUntilImportanceRecalculation,
   classifyHarvesterBalance,
   deriveVerdict,
+  GAP_WARN_ONE_IN,
+  harvestGapChance,
   hasKey,
   nextImportanceRecalculationHeight,
   sameKey,
@@ -65,6 +67,47 @@ describe('importance recalculation', () => {
   it('rejects a non-positive grouping or a negative height', () => {
     expect(() => nextImportanceRecalculationHeight(10, 0)).toThrow(/importanceGrouping/);
     expect(() => nextImportanceRecalculationHeight(-1, 720)).toThrow(/currentHeight/);
+  });
+});
+
+describe('harvestGapChance', () => {
+  const LIMIT = 1 / GAP_WARN_ONE_IN;
+  /** 7 days of 30-second blocks, ending at height 20,160. */
+  const week = (gap: number, blocks: number) =>
+    harvestGapChance({ fromHeight: 1, toHeight: 20_160, lastHeight: 20_160 - gap, blocks });
+
+  it('is the part of the window up to the newest block, to the power of the number of blocks', () => {
+    const chance = (lastHeight: number, blocks: number) =>
+      harvestGapChance({ fromHeight: 101, toHeight: 110, lastHeight, blocks });
+    expect(chance(105, 1)).toBe(0.5);
+    expect(chance(105, 2)).toBe(0.25);
+    expect(chance(109, 2)).toBeCloseTo(0.81, 12);
+    expect(chance(101, 1)).toBe(0.1);
+  });
+
+  it('is 1 when there is nothing to judge', () => {
+    const at = { fromHeight: 101, toHeight: 110 };
+    expect(harvestGapChance({ ...at, lastHeight: 101, blocks: 0 })).toBe(1);
+    expect(harvestGapChance({ ...at, lastHeight: 110, blocks: 50 })).toBe(1);
+    // Harvested while the account was being read: above the height the window ends at.
+    expect(harvestGapChance({ ...at, lastHeight: 111, blocks: 50 })).toBe(1);
+    expect(harvestGapChance({ fromHeight: 1, toHeight: 0, lastHeight: 0, blocks: 1 })).toBe(1);
+  });
+
+  it('falls below the limit at a gap of about a day for an account with 57 blocks in the window', () => {
+    // 1 - 0.0001^(1/57) = 14.9 % of the window: 3,007 blocks, 25 hours.
+    expect(week(3_000, 57)).toBeGreaterThan(LIMIT);
+    expect(week(3_020, 57)).toBeLessThan(LIMIT);
+  });
+
+  it('is not reached by a stop at a pace of 25 blocks per window, but is at 26', () => {
+    // A stop lowers the count too: at `pace` blocks per window, `pace * kept` are left.
+    const lowest = (pace: number) =>
+      Math.min(
+        ...Array.from({ length: 201 }, (_, i) => week(i * 100, pace * (1 - (i * 100) / 20_160))),
+      );
+    expect(lowest(25)).toBeGreaterThan(LIMIT);
+    expect(lowest(26)).toBeLessThan(LIMIT);
   });
 });
 

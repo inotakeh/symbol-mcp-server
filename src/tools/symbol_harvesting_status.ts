@@ -118,7 +118,7 @@ export const RESTART_NOTE =
 
 const NOTES = [
   "The unlocked list (/node/unlockedaccount) is the node's own report and is not backed by chain data.",
-  'Keys are remote (linked) harvesting keys; the delegators’ main accounts cannot be identified from them.',
+  "Keys are remote (linked) harvesting keys, not main accounts. To see whose a key is, call symbol_account_get with it: supplementalPublicKeys.linked is the main account's public key while the two are linked.",
   RESTART_NOTE,
 ];
 

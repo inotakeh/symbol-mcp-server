@@ -51,10 +51,10 @@ describe('classifyHarvestReceipts', () => {
       [receipt('51247120', ME), receipt('3660508', SINK), receipt('18302542', ME)],
       SHARES,
     );
-    expect(out.map((c) => [c.kind, c.amount.toString()])).toEqual([
-      ['harvester', '51247120'],
-      ['beneficiary', '18302542'],
-      ['unknown', '3660508'],
+    expect(out.map((c) => [c.kind, c.networkShare, c.amount.toString()])).toEqual([
+      ['harvester', false, '51247120'],
+      ['beneficiary', false, '18302542'],
+      ['unknown', true, '3660508'],
     ]);
   });
   it('treats a two-receipt (100-N):N statement as harvester plus network', () => {
@@ -62,7 +62,10 @@ describe('classifyHarvestReceipts', () => {
       [receipt('3995831', SINK), receipt('75920799', PEER)],
       SHARES,
     );
-    expect(out.map((c) => c.kind)).toEqual(['harvester', 'unknown']);
+    expect(out.map((c) => [c.kind, c.networkShare])).toEqual([
+      ['harvester', false],
+      ['unknown', true],
+    ]);
   });
   it('marks a statement unknown when the split is off by more than one point', () => {
     // 60/35/5 instead of 70/25/5
@@ -70,7 +73,8 @@ describe('classifyHarvestReceipts', () => {
       [receipt('60000000', ME), receipt('35000000', PEER), receipt('5000000', SINK)],
       SHARES,
     );
-    expect(out.every((c) => c.kind === 'unknown')).toBe(true);
+    // None of them is taken for the network's share, not even the 5 %.
+    expect(out.every((c) => c.kind === 'unknown' && !c.networkShare)).toBe(true);
   });
   it('accepts a split within one percentage point (rounding of odd totals)', () => {
     const out = classifyHarvestReceipts(
@@ -143,10 +147,12 @@ describe('aggregateHarvestIncome', () => {
       harvester: { receipts: 1, raw: 51247120n },
       beneficiary: { receipts: 2, raw: 36605084n },
       unknown: { receipts: 0, raw: 0n },
+      network: { receipts: 0, raw: 0n },
       // Two beneficiary receipts, but only one of them is from a block someone else harvested.
       blocks: 2,
       blocksHarvested: 1,
       blocksBeneficiaryOnly: 1,
+      blocksNetworkOnly: 0,
       blocksUnrecognised: 0,
       beneficiaryReceiptsInOwnBlocks: 1,
     });
@@ -192,6 +198,40 @@ describe('aggregateHarvestIncome', () => {
       blocksUnrecognised: 1,
       beneficiaryReceiptsInOwnBlocks: 1,
     });
+  });
+
+  it("tells the network's share, which the fee sink receives, from a split not recognised", () => {
+    const out = aggregateHarvestIncome(
+      [
+        statement(50, T1, [receipt('70', ME), receipt('25', PEER), receipt('5', SINK)]),
+        // Without a beneficiary, (100-N):N.
+        statement(51, T1, [receipt('95', PEER), receipt('5', SINK)]),
+        // 60/35/5: what the sink got here is not known to be the network's share.
+        statement(52, T1, [receipt('60', ME), receipt('35', PEER), receipt('5', SINK)]),
+      ],
+      { ...opts, targetAddressHex: SINK },
+    );
+    expect(out.rows.map((r) => [r.height, r.kind, r.networkShare])).toEqual([
+      [50, 'unknown', true],
+      [51, 'unknown', true],
+      [52, 'unknown', false],
+    ]);
+    const expected = {
+      receipts: 3,
+      raw: 15n,
+      // The output has no kind for the network's share, so it stays in unknown.
+      unknown: { receipts: 3, raw: 15n },
+      network: { receipts: 2, raw: 10n },
+      blocks: 3,
+      blocksHarvested: 0,
+      blocksBeneficiaryOnly: 0,
+      blocksNetworkOnly: 2,
+      blocksUnrecognised: 1,
+    };
+    expect(out.totals).toMatchObject(expected);
+    expect(out.daily).toEqual([expect.objectContaining(expected)]);
+    expect(out.monthly).toEqual([expect.objectContaining(expected)]);
+    expect(out.unknownStatements).toBe(1);
   });
 
   it('buckets by the configured zone, so the same blocks split across two Tokyo days', () => {

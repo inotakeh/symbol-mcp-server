@@ -15,6 +15,7 @@ import { type Config, loadConfig, resolveNetwork } from '../../src/config.js';
 import { AppContext } from '../../src/context.js';
 import { base32AddressToHex, publicKeyToAddress } from '../../src/domain/address.js';
 import { createServer } from '../../src/server.js';
+import { startServerContext } from '../../src/startup.js';
 
 const FIXTURE_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'fixtures');
 
@@ -353,6 +354,8 @@ export interface TestServer {
   readonly redirects: Array<Request['redirect']>;
   /** Every MCP-side HTTP response, in order (the node-side fetch is `requests`). */
   readonly rawResponses: RawResponse[];
+  /** What the start-up wrote to stderr (startServerContext), one entry per line, in order. */
+  readonly log: string[];
   readonly config: Config;
   readonly ctx: AppContext;
   callTool(name: string, args?: Record<string, unknown>): Promise<ToolCallResult>;
@@ -375,9 +378,9 @@ export interface TestContext {
 }
 
 /**
- * Stubs the global fetch with the routes and builds the AppContext the way index.ts does
- * (config -> RestClient -> resolveNetwork). For code that runs outside MCP, such as the CLI
- * check; the caller undoes the stub with `vi.unstubAllGlobals()`.
+ * Stubs the global fetch with the routes and builds the AppContext the way the CLI check does
+ * (config -> RestClient -> resolveNetwork, any failure thrown). For code that runs outside MCP;
+ * the caller undoes the stub with `vi.unstubAllGlobals()`.
  */
 export async function createTestContext(options: TestServerOptions = {}): Promise<TestContext> {
   const fake = createFakeFetch(options.routes ?? mainnetRoutes());
@@ -396,11 +399,24 @@ export async function createTestContext(options: TestServerOptions = {}): Promis
 }
 
 /**
- * Boots the server the same way index.ts does (config -> RestClient -> resolveNetwork ->
- * createServer) but in-process, with fetch stubbed.
+ * Boots the server the same way index.ts does (startServerContext -> createServer) but
+ * in-process, with fetch stubbed. As there, a node that cannot be read does not stop the start-up.
  */
 export async function startTestServer(options: TestServerOptions = {}): Promise<TestServer> {
-  const { ctx, config, requests, redirects } = await createTestContext(options);
+  const {
+    fetch: fakeFetch,
+    requests,
+    redirects,
+  } = createFakeFetch(options.routes ?? mainnetRoutes());
+  vi.stubGlobal('fetch', fakeFetch);
+  const log: string[] = [];
+  const now = options.now ?? TEST_NOW;
+  const ctx = await startServerContext(
+    { SYMBOL_NODE_URL: TEST_NODE_URL, ...options.env },
+    '0.0.0-test',
+    (line) => log.push(line),
+    () => now,
+  );
 
   const handler = createMcpHandler(() => createServer(ctx));
   const rawResponses: RawResponse[] = [];
@@ -430,7 +446,8 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     requests,
     redirects,
     rawResponses,
-    config,
+    log,
+    config: ctx.config,
     ctx,
     async callTool(name, args = {}) {
       const result = await client.callTool({ name, arguments: args });

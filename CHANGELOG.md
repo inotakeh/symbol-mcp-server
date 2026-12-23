@@ -7,8 +7,35 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The server starts even when the node cannot be read. Until 0.10.2 a node that was down, or still
+  starting, at that moment made the server exit, and Claude Code and Claude Desktop do not start
+  it again by themselves: every tool was missing just when someone asked whether the node was all
+  right. Now the tools are there, every call asks the node again, and until it replies the answer
+  says why it could not be read; after that they work without a restart. stderr says
+  `started without the node` and why. A wrong setting, or a node on another network than
+  `SYMBOL_NETWORK`, still stops the start-up, and no tool reads a node whose network has not been
+  verified. `check` still exits with 3 when the node cannot be read.
+- `symbol_delegation_diagnose` warns (`recent_harvest`) when an account that kept harvesting has
+  stopped: when the gap since its newest block has a chance below 1 in 10,000 at the pace before
+  it. At about 70 blocks a week that is about a day after the stop. Until 0.10.2 one block in the
+  window was enough for ok, so a stop could go unnoticed for up to 7 days. The verdict stays
+  `active`, as with every other warning.
+
 ### Fixed
 
+- `symbol_harvesting_status` no longer says that the main accounts behind the remote keys cannot be
+  identified. They can, and the note now says how: `symbol_account_get` with the key shows the
+  main account's public key in `supplementalPublicKeys.linked`.
+- `symbol_harvesting_income` for the network's fee sink account: the summary names the network's
+  share of each block, where it reported every block as "not recognised" and every statement as a
+  share split that does not match. `unknownStatements` no longer counts those statements. The
+  other fields and the CSV columns are the same: they have no kind for this share and count it as
+  unknown.
+- `symbol_delegation_diagnose` no longer warns that the configured node's own main account has sent
+  no delegation request (`delegation_request_found`) while the node has its linked key unlocked. A
+  node harvests for its own main account without one.
 - Transaction details (`symbol_transaction_get`, `symbol_transaction_search`) accept an amount, a
   duration, a supply delta or a mosaic restriction value only when it fits in 64 bits: at most 20
   digits, and at most 18446744073709551615. 0.10.2 set this limit for the numbers the node sends

@@ -157,3 +157,17 @@ export function roundTo(value: number, decimals: number): number {
   const f = 10 ** decimals;
   return Math.round(value * f) / f;
 }
+
+/**
+ * `about 3.4 min` / `about 2.5 h` / `about 3.1 days`, or null for less than two minutes. The unit
+ * is chosen after rounding, so 119.95 minutes reads as 2 h rather than 120 min.
+ */
+export function approximateDuration(seconds: number): string | null {
+  if (seconds < 120) return null;
+  const text = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 1 });
+  const minutes = roundTo(seconds / 60, 1);
+  if (minutes < 120) return `about ${text(minutes)} min`;
+  const hours = roundTo(seconds / 3_600, 1);
+  if (hours < 48) return `about ${text(hours)} h`;
+  return `about ${text(roundTo(seconds / 86_400, 1))} days`;
+}

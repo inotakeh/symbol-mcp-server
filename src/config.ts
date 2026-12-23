@@ -148,8 +148,9 @@ export interface ResolvedNetwork {
 
 /**
  * Fetches `/node/info`, maps the generation hash seed to a known network and checks it against
- * SYMBOL_NETWORK when set. Throws NetworkVerificationError on mismatch so startup fails loudly
- * instead of silently talking to the wrong chain.
+ * SYMBOL_NETWORK when set. Throws NetworkVerificationError on mismatch, so that start-up (or the
+ * tool call, when the node could not be read at start-up) fails loudly instead of silently
+ * talking to the wrong chain.
  */
 export async function resolveNetwork(rest: RestClient, config: Config): Promise<ResolvedNetwork> {
   const info = await rest.get('/node/info', NodeInfoSchema);
@@ -161,7 +162,7 @@ export async function resolveNetwork(rest: RestClient, config: Config): Promise<
   }
   if (config.expectedNetwork && config.expectedNetwork !== known.name) {
     throw new NetworkVerificationError(
-      `SYMBOL_NETWORK=${config.expectedNetwork} but node ${rest.host} is on ${known.name}. Fix SYMBOL_NODE_URL or SYMBOL_NETWORK; the server refuses to start on a mismatched network.`,
+      `SYMBOL_NETWORK=${config.expectedNetwork} but node ${rest.host} is on ${known.name}. Fix SYMBOL_NODE_URL or SYMBOL_NETWORK; a node on another network than SYMBOL_NETWORK is never used.`,
     );
   }
   return {

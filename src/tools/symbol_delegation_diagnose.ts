@@ -20,6 +20,8 @@ import {
   classifyHarvesterBalance,
   type DiagnoseCheck,
   deriveVerdict,
+  GAP_WARN_ONE_IN,
+  harvestGapChance,
   hasKey,
   nextImportanceRecalculationHeight,
   sameKey,
@@ -30,7 +32,12 @@ import { isPersistentDelegationMessage } from '../domain/message.js';
 import { mosaicLabel } from '../domain/quote.js';
 import { receiptTypeCode } from '../domain/receipttype.js';
 import type { CleanedText } from '../domain/sanitize.js';
-import { formatInstantText, type Instant, networkTimestampToDate } from '../domain/time.js';
+import {
+  approximateDuration,
+  formatInstantText,
+  type Instant,
+  networkTimestampToDate,
+} from '../domain/time.js';
 import { parseTransactionType } from '../domain/txtype.js';
 import {
   ACCOUNT_ARG_FORMS,
@@ -180,7 +187,9 @@ function buildSummary(
     const unknown = checks.filter((c) => c.status === 'unknown').map((c) => c.id);
     lines.push(`- could not verify: ${unknown.join(', ')}.`);
   }
-  if (recent && recent.receipts > 0 && recent.lastTime) {
+  // When the check warns about the gap since that block, its line above already says all this.
+  const recentOk = checks.some((c) => c.id === 'recent_harvest' && c.status === 'ok');
+  if (recentOk && recent?.lastTime) {
     lines.push(
       `- harvested ${formatInteger(recent.receipts)} block${recent.receipts === 1 ? '' : 's'} in the last ${recent.days} day${recent.days === 1 ? '' : 's'}; newest at height ${formatInteger(recent.lastHeight ?? 0)} (${formatInstantText(recent.lastTime)}).`,
     );
@@ -205,6 +214,8 @@ interface RecentHarvest {
   readonly unrecognisedBlocks: number;
   readonly lastHeight: number | null;
   readonly lastTime: Date | null;
+  /** The chance of a gap as long as the one since the newest block (harvestGapChance). */
+  readonly gapChance: number;
   readonly truncated: boolean;
 }
 
@@ -261,11 +272,22 @@ async function countRecentHarvests(
   });
   // rows are sorted by height, so the last harvester row is the newest harvested block.
   const newest = rows.filter((row) => row.kind === 'harvester').at(-1);
+  // A block whose split was not recognised may be the account's own, so it ends the gap as well.
+  const newestPossible = rows
+    .filter((row) => row.kind !== 'beneficiary' && !row.networkShare)
+    .at(-1);
   return {
     receipts: totals.harvester.receipts,
     unrecognisedBlocks: totals.blocksUnrecognised,
     lastHeight: newest?.height ?? null,
     lastTime: newest?.time ?? null,
+    gapChance: harvestGapChance({
+      // Cut off at the page limit, what was read starts at the oldest receipt.
+      fromHeight: truncated ? (rows[0]?.height ?? fromHeight) : fromHeight,
+      toHeight,
+      lastHeight: newestPossible?.height ?? fromHeight,
+      blocks: totals.harvester.receipts,
+    }),
     truncated,
   };
 }
@@ -671,14 +693,32 @@ export const delegationDiagnoseTool = defineTool({
     const unrecognised = recent.unrecognisedBlocks;
     const unrecognisedText = `${formatInteger(unrecognised)} block${unrecognised === 1 ? '' : 's'} in which the account received harvest fees with a share split that was not recognised`;
     if (recent.receipts > 0 && recent.lastHeight !== null && lastTime !== null) {
-      checks.push(
-        check({
-          id: 'recent_harvest',
-          status: 'ok',
-          detail: `Harvested ${formatInteger(recent.receipts)} block${recent.receipts === 1 ? '' : 's'} in the last ${daysText}; newest at height ${formatInteger(recent.lastHeight)} (${formatInstantText(lastTime)}).${unrecognised > 0 ? ` Not counted: ${unrecognisedText}.` : ''}`,
-          hint: 'Counts the harvest fee receipts addressed to this account as harvester: one per block it harvested. Receipts it got only as beneficiary, and blocks whose fee split was not recognised, are not counted.',
-        }),
-      );
+      const harvestedText = `Harvested ${formatInteger(recent.receipts)} block${recent.receipts === 1 ? '' : 's'} in the last ${daysText}`;
+      const newestText = `height ${formatInteger(recent.lastHeight)} (${formatInstantText(lastTime)})`;
+      const notCountedText = unrecognised > 0 ? ` Not counted: ${unrecognisedText}.` : '';
+      if (recent.gapChance < 1 / GAP_WARN_ONE_IN) {
+        const gapBlocks = currentHeight - recent.lastHeight;
+        const gapTime = approximateDuration((gapBlocks * blockTime.averageBlockTimeMs) / 1000);
+        checks.push(
+          check({
+            id: 'recent_harvest',
+            status: 'warn',
+            detail: `${harvestedText}, but none since ${newestText}: ${formatInteger(gapBlocks)} blocks${gapTime === null ? '' : `, ${gapTime}`}. At a steady pace the chance of a gap this long is below 1 in ${formatInteger(GAP_WARN_ONE_IN)}.${notCountedText}`,
+            hint: failedSoFar
+              ? 'An earlier check fails, which explains why the account stopped harvesting; fix that first.'
+              : 'The account kept harvesting and then stopped, which chance hardly explains. Check that the node it delegates to is running, in sync and on time (symbol_node_status checks the configured node). A balance or an importance that fell within the window would explain the gap too. The check is ok again once the account harvests.',
+          }),
+        );
+      } else {
+        checks.push(
+          check({
+            id: 'recent_harvest',
+            status: 'ok',
+            detail: `${harvestedText}; newest at ${newestText}.${notCountedText}`,
+            hint: 'Counts the harvest fee receipts addressed to this account as harvester: one per block it harvested. Receipts it got only as beneficiary, and blocks whose fee split was not recognised, are not counted.',
+          }),
+        );
+      }
     } else if (unrecognised > 0) {
       checks.push(
         check({
@@ -741,6 +781,18 @@ export const delegationDiagnoseTool = defineTool({
             status: 'ok',
             detail: `Newest persistent delegation request to ${ctx.rest.host} confirmed at height ${formatInteger(request.height)} (${formatInstantText(when)}).`,
             hint: `A transfer from the account to ${nodeAddress} (the address of the node's nodePublicKey) whose message starts with the delegation marker.`,
+          }),
+        );
+      } else if (
+        sameKey(publicKey, nodeInfo.publicKey) &&
+        checks.some((c) => c.id === 'unlocked_on_node' && c.status === 'ok')
+      ) {
+        checks.push(
+          check({
+            id: 'delegation_request_found',
+            status: 'ok',
+            detail: `No persistent delegation request to ${ctx.rest.host} found, and none is needed: this is the node's own main account (the publicKey of /node/info), and the node has its linked key unlocked.`,
+            hint: 'A node harvests for its own main account with the key in its own configuration; only other accounts ask for it with a delegation request.',
           }),
         );
       } else {

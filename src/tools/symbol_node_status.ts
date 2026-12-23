@@ -31,7 +31,11 @@ import {
 } from '../domain/nodehealth.js';
 import { labelledQuote } from '../domain/quote.js';
 import { decodeRoles } from '../domain/roles.js';
-import { InvalidNetworkTimestampError, networkTimestampToDate, roundTo } from '../domain/time.js';
+import {
+  approximateDuration,
+  InvalidNetworkTimestampError,
+  networkTimestampToDate,
+} from '../domain/time.js';
 import { decodeVersion } from '../domain/version.js';
 import { CheckSchema, check, stripOkHints } from './_checks.js';
 import { defineTool, formatInteger, nullable } from './_shared.js';
@@ -187,27 +191,9 @@ function readChain(host: string, chain: Settled<ChainInfo>): ChainRead {
   }
 }
 
-/** Thousands separators and at most `fractionDigits` decimals (none when the value is whole). */
-function decimal(value: number, fractionDigits: number): string {
-  return value.toLocaleString('en-US', { maximumFractionDigits: fractionDigits });
-}
-
-/** Seconds of a threshold; a fraction only when the block time has one. */
+/** Seconds of a threshold, with thousands separators; a fraction only when the block time has one. */
 function seconds(value: number): string {
-  return decimal(value, 3);
-}
-
-/**
- * `about 3.4 min` / `about 2.5 h` / `about 3.1 days` for an age of two minutes or more. The unit is
- * chosen after rounding, so 119.95 minutes reads as 2 h rather than 120 min.
- */
-function approximately(ageSeconds: number): string | null {
-  if (ageSeconds < 120) return null;
-  const minutes = roundTo(ageSeconds / 60, 1);
-  if (minutes < 120) return `about ${decimal(minutes, 1)} min`;
-  const hours = roundTo(ageSeconds / 3_600, 1);
-  if (hours < 48) return `about ${decimal(hours, 1)} h`;
-  return `about ${decimal(roundTo(ageSeconds / 86_400, 1), 1)} days`;
+  return value.toLocaleString('en-US', { maximumFractionDigits: 3 });
 }
 
 /** A check that could not be made: `detail` says which answer is missing or unusable. */
@@ -443,7 +429,7 @@ export const nodeStatusTool = defineTool({
     if (chain.ok && tip !== null) {
       const { height } = chain.value;
       const limits = `warn above ${seconds(thresholds.warnSeconds)} s, fail above ${seconds(thresholds.failSeconds)} s`;
-      const about = approximately(tip.ageSeconds);
+      const about = approximateDuration(tip.ageSeconds);
       checks.push(
         check({
           id: 'chain_tip_age',
