@@ -73,11 +73,13 @@ describe('a server that starts while the node is down', () => {
       const { prompts } = await server.client.listPrompts();
       expect(prompts.map((p) => p.name)).toEqual(PROMPTS.map((p) => p.name));
 
+      const answer = `${UNREACHABLE} ${STARTED_WITHOUT_NODE_NOTE}`;
       for (const [name, args] of SMOKE_CALLS) {
         const result = await server.callTool(name, args);
         expect(result, name).toEqual({
           isError: true,
-          text: `${UNREACHABLE} ${STARTED_WITHOUT_NODE_NOTE}`,
+          text: answer,
+          textBlocks: [answer],
           structuredContent: undefined,
         });
       }
@@ -95,7 +97,7 @@ describe('a server that starts while the node is down', () => {
         throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
       },
       `${TEST_NODE_HOST} did not answer /node/info within 10000 ms`,
-      `Node ${TEST_NODE_HOST} did not answer /node/info within 10000 ms. Check that the node is up, or raise SYMBOL_REQUEST_TIMEOUT_MS.`,
+      `Node ${TEST_NODE_HOST} did not answer /node/info within 10000 ms. Retry once; if it still does not answer, check that the node is up, or raise SYMBOL_REQUEST_TIMEOUT_MS.`,
     ],
     [
       'HTTP 503',
@@ -190,7 +192,7 @@ describe('a server that starts while the node is down', () => {
     }
     node.info = () => jsonResponse({ ...NODE_INFO, networkGenerationHashSeed: 'F'.repeat(64) });
     expect((await server.callTool('symbol_network_info')).text).toMatch(
-      /^Node node\.test:3001 reports an unknown network .* Only Symbol mainnet and testnet are supported\.$/,
+      /^Node node\.test:3001 reports an unknown network .* Only Symbol mainnet and testnet are supported: set SYMBOL_NODE_URL to a node of one of them \(see https:\/\/nodewatch\.symbol\.tools\/\)\.$/,
     );
     expect(new Set(paths(server))).toEqual(new Set(['/node/info']));
     expect(server.log).toHaveLength(1);

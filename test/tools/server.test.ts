@@ -90,7 +90,7 @@ describe('server registration', () => {
     server = await startTestServer();
     const instructions = server.client.getInstructions();
     expect(instructions).toBe(SERVER_INSTRUCTIONS);
-    expect(instructions).toMatch(/read-only/);
+    expect(instructions).toMatch(/Read-only/);
     expect(instructions).toMatch(/symbol_harvesting_income/);
   });
 

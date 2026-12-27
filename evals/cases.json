@@ -190,7 +190,7 @@
         "granularity": "monthly",
         "output": "csv"
       },
-      "notes": "\"This year\" is January 1 to December 31 of the current year (the tool caps the period at the latest block and says so). \"Month by month\" is granularity monthly, one bucket per calendar month in SYMBOL_TIMEZONE or UTC, summed on the server. \"As CSV\" is output csv: the text content block is the CSV body and structuredContent stays JSON with the same rows plus a csv field; do not build the CSV from daily rows yourself."
+      "notes": "\"This year\" is January 1 to December 31 of the current year (the tool caps the period at the latest block and says so). \"Month by month\" is granularity monthly, one bucket per calendar month in SYMBOL_TIMEZONE or UTC, summed on the server. \"As CSV\" is output csv: the first text block is the CSV body and the second the summary with the totals; structuredContent stays JSON with the rows in its csv field only. Do not build the CSV from daily rows yourself."
     },
     {
       "id": "delegated-harvesting-diagnose",

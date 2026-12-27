@@ -104,7 +104,7 @@ const inputSchema = z.object({
     .enum(['json', 'csv'])
     .default('json')
     .describe(
-      'Form of the text content block. json (default): the structuredContent JSON. csv: an RFC 4180 CSV for spreadsheets with one row per day, month or receipt (following granularity, and the receipt cap of format); structuredContent stays JSON and repeats the CSV in its csv field. Independent of format.',
+      'Form of the text content. json (default): the structuredContent JSON. csv: an RFC 4180 CSV for spreadsheets with one row per day, month or receipt (following granularity, and the receipt cap of format), then the summary with the totals in a second text block; structuredContent stays JSON and has the rows in its csv field only, without daily, monthly or receipts. Independent of format.',
     ),
 });
 
@@ -226,7 +226,7 @@ const outputSchema = z.object({
   notes: z.array(z.string()),
   csv: nullable(
     z.string(),
-    'CSV body when output=csv (identical to the text content block: header row, one row per day / month / receipt, LF line endings); null for output=json.',
+    'CSV body when output=csv (identical to the first text content block: header row, one row per day / month / receipt, LF line endings); null for output=json.',
   ),
 });
 
@@ -617,7 +617,7 @@ export const harvestingIncomeTool = defineTool({
     } else if (daily) {
       const shown = daily.slice(0, SUMMARY_DAYS);
       lines.push(
-        `Per day (${zoneLabel}): ${shown.map((d) => `${d.date} ${d.xym} (${d.receipts})`).join(', ')}${daily.length > SUMMARY_DAYS ? `, and ${daily.length - SUMMARY_DAYS} more days in daily` : ''}.`,
+        `Per day (${zoneLabel}): ${shown.map((d) => `${d.date} ${d.xym} (${d.receipts})`).join(', ')}${daily.length > SUMMARY_DAYS ? `, and ${daily.length - SUMMARY_DAYS} more days in ${csv === null ? 'daily' : 'the CSV'}` : ''}.`,
       );
     } else if (monthly) {
       // One line per month after the period total; the total stays first however many months.
@@ -629,13 +629,13 @@ export const harvestingIncomeTool = defineTool({
       }
     } else if (receiptRows) {
       lines.push(
-        `receipts lists ${formatInteger(receiptRows.length)} of ${formatInteger(aggregate.rows.length)} receipts${receiptRows.length < aggregate.rows.length ? (format === 'concise' ? ' (use format=detailed or a narrower period for the rest)' : ' (use a narrower period for the rest)') : ''}.`,
+        `${csv === null ? 'receipts' : 'The CSV'} lists ${formatInteger(receiptRows.length)} of ${formatInteger(aggregate.rows.length)} receipts${receiptRows.length < aggregate.rows.length ? (format === 'concise' ? ' (use format=detailed or a narrower period for the rest)' : ' (use a narrower period for the rest)') : ''}.`,
       );
     }
     if (csv !== null) {
       const dataRows = csv.split('\n').length - 2;
       lines.push(
-        `CSV: ${plural(dataRows, 'data row')} (${granularity}) in the text block and in the csv field; the totals above are the same data.`,
+        `CSV: ${plural(dataRows, 'data row')} (${granularity}) in the first text block and in the csv field; the totals above are the same data.`,
       );
     }
     if (networkReceipts > 0) {
@@ -681,9 +681,10 @@ export const harvestingIncomeTool = defineTool({
       },
       range: { fromHeight, toHeight, fromTime, toTime, blocks: toHeight - fromHeight + 1 },
       totals,
-      ...(daily ? { daily } : {}),
-      ...(monthly ? { monthly } : {}),
-      ...(receiptRows ? { receipts: receiptRows } : {}),
+      // With output=csv the rows are in the csv field; a second copy would only make the answer long.
+      ...(csv === null && daily ? { daily } : {}),
+      ...(csv === null && monthly ? { monthly } : {}),
+      ...(csv === null && receiptRows ? { receipts: receiptRows } : {}),
       receiptsListed: receiptRows?.length ?? 0,
       unknownStatements: aggregate.unknownStatements,
       shares: {

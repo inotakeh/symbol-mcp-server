@@ -1,5 +1,5 @@
 {
-  "instructions": "symbol-mcp-server is read-only: no tool accepts a private key or mnemonic; nothing is signed or announced. Accounts: a 39-character base32 address, a 64-character hex public key, or a namespace name (alice) with an address alias. Harvest rewards are receipts: for harvesting income use symbol_harvesting_income, never symbol_transaction_search; for monthly totals or a spreadsheet, pass granularity \"monthly\" or output \"csv\". To value holdings, pass a unit price obtained elsewhere (web search, another MCP, the user) to symbol_holdings_value; never multiply balance by price yourself. Route by question: rank or rich list, symbol_account_rank; voting key expiry, symbol_voting_key_status; finalization votes signed, symbol_finality_participation; delegated harvesting not working, symbol_delegation_diagnose; delegators gained or lost, symbol_harvesting_status with mode \"compare\"; node healthy or in sync, symbol_node_status; version behind the network, symbol_version_drift; blocks behind other nodes, symbol_network_compare; transaction went through or failed, symbol_transaction_status. Every amount, date and count is server-computed; report values as returned, never recompute, round or sum them.",
+  "instructions": "For questions about the Symbol blockchain (XYM): balances, transactions, harvesting, voting keys, node health. Read-only: never accepts a private key or mnemonic, never signs or announces transactions. Accounts: 39-character base32 address, 64-character hex public key, or namespace name (alice) with an address alias. Harvest rewards are receipts: use symbol_harvesting_income, never symbol_transaction_search; for monthly totals or spreadsheets, pass granularity \"monthly\" or output \"csv\". To value holdings, pass a unit price obtained elsewhere (web search, another MCP, the user) to symbol_holdings_value; never multiply balance by price. Route by question: rank or rich list, symbol_account_rank; voting key expiry, symbol_voting_key_status; finalization votes signed, symbol_finality_participation; delegated harvesting not working, symbol_delegation_diagnose; delegators gained or lost, symbol_harvesting_status with mode \"compare\"; node healthy or in sync, symbol_node_status; version behind the network, symbol_version_drift; blocks behind other nodes, symbol_network_compare; transaction went through or failed, symbol_transaction_status. Report server-computed amounts, dates and counts as returned; never recompute, round or sum them.",
   "prompts": [
     {
       "arguments": [
@@ -7409,7 +7409,7 @@
           },
           "output": {
             "default": "json",
-            "description": "Form of the text content block. json (default): the structuredContent JSON. csv: an RFC 4180 CSV for spreadsheets with one row per day, month or receipt (following granularity, and the receipt cap of format); structuredContent stays JSON and repeats the CSV in its csv field. Independent of format.",
+            "description": "Form of the text content. json (default): the structuredContent JSON. csv: an RFC 4180 CSV for spreadsheets with one row per day, month or receipt (following granularity, and the receipt cap of format), then the summary with the totals in a second text block; structuredContent stays JSON and has the rows in its csv field only, without daily, monthly or receipts. Independent of format.",
             "enum": [
               "json",
               "csv"
@@ -7477,7 +7477,7 @@
           "csv": {
             "anyOf": [
               {
-                "description": "CSV body when output=csv (identical to the text content block: header row, one row per day / month / receipt, LF line endings); null for output=json.",
+                "description": "CSV body when output=csv (identical to the first text content block: header row, one row per day / month / receipt, LF line endings); null for output=json.",
                 "type": "string"
               },
               {

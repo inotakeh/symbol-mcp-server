@@ -122,7 +122,7 @@ export async function fetchAccount(
     if (err instanceof RestError && err.kind === 'not_found') {
       if (resolution) {
         throw new ToolInputError(
-          `Namespace "${resolution.namespace}" aliases ${resolution.address}, but no account with that address exists on ${ctx.network.name} (node ${ctx.rest.host}). Accounts appear on-chain only after their first transaction; the alias may point at an unused address.`,
+          `Namespace "${resolution.namespace}" aliases ${resolution.address}, but no account with that address exists on ${ctx.network.name} (node ${ctx.rest.host}). Accounts appear on-chain only after their first transaction, so the alias may point at an unused address: check the name, or pass the address or public key of the account you mean.`,
         );
       }
       const shown =

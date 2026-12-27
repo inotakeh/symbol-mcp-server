@@ -9,9 +9,13 @@ describe('server instructions', () => {
     expect(words.length).toBeLessThanOrEqual(150);
   });
 
+  it('opens with what the tools are for', () => {
+    // A host that loads tools on demand decides from this text whether to look at them.
+    expect(SERVER_INSTRUCTIONS).toMatch(/^For questions about the Symbol blockchain \(XYM\): /);
+  });
+
   it('states the read-only contract, the account formats and the tool routing rules', () => {
-    expect(SERVER_INSTRUCTIONS).toMatch(/read-only/);
-    expect(SERVER_INSTRUCTIONS).toMatch(/private key/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/Read-only: never accepts a private key or mnemonic/);
     expect(SERVER_INSTRUCTIONS).toMatch(/39-character base32 address/);
     expect(SERVER_INSTRUCTIONS).toMatch(/64-character hex public key/);
     expect(SERVER_INSTRUCTIONS).toMatch(/namespace name/);

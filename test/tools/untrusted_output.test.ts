@@ -191,4 +191,18 @@ describe('every tool against a node whose free-text fields are hostile', () => {
       }
     });
   }
+
+  it('symbol_harvesting_income as CSV keeps the CSV and the summary clean', async () => {
+    server = await startTestServer({ routes: hostileRoutes() });
+    const [name, args] = SMOKE_CALLS.find(([tool]) => tool === 'symbol_harvesting_income') ?? [];
+    const result = await server.callTool(String(name), { ...args, output: 'csv' });
+    expect(result.isError, result.text).toBe(false);
+    expectCleanToolResult(result, MARKER);
+    const [csv, summary] = result.textBlocks;
+    expect(csv).not.toContain(MARKER);
+    expect(summary).toContain(MARKER);
+    expect(summary?.split('\n').at(-1)).toBe(
+      removedCharactersLine(Number(result.structuredContent?.invisibleCharactersRemoved)),
+    );
+  });
 });

@@ -22,6 +22,26 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it. At about 70 blocks a week that is about a day after the stop. Until 0.10.2 one block in the
   window was enough for ok, so a stop could go unnoticed for up to 7 days. The verdict stays
   `active`, as with every other warning.
+- Answers are shorter for a host that gives the model the text of an answer: the JSON in the text
+  block is on one line, without indentation. The content is the same in 12 to 28% fewer
+  characters, depending on the tool, and `structuredContent` does not change.
+- `symbol_harvesting_income` with `output: "csv"` sends the `summary`, with the totals, as a second
+  text block after the CSV. Until 0.10.2 a host that gives the model only the text showed it a CSV
+  without totals. The JSON now has the rows in its `csv` field only: `daily`, `monthly` and
+  `receipts`, which are optional fields, are left out, so no row is sent twice. A script that reads
+  them should ask for `output: "json"`.
+- The `monthly_health_check` prompt asks for last month's rewards with `granularity: "monthly"`, one
+  row in place of about thirty. The report uses only the totals.
+- The server instructions begin with what the server is for: questions about the Symbol blockchain
+  (XYM). A host that loads tools on demand shows the model only the names of the tools and this
+  text.
+- Errors that only said what went wrong now also say what to do next: a timeout (try once more
+  first), an answer over the size limit, a node on an unknown network, and a namespace that points
+  at an address without an account.
+- README (English and Japanese): how to reach the server list in today's Claude Desktop, where VS
+  Code keeps MCP servers now (`.vscode/mcp.json` belongs to its Local harness, which it plans to
+  remove in February 2027), the path of the Cline CLI's settings, and how to check the connection
+  in Claude Code.
 
 ### Fixed
 
