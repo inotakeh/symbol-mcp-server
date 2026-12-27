@@ -179,7 +179,7 @@ describe('2026-07-28 protocol era', () => {
     }
   });
 
-  it('carries a CSV text block when symbol_harvesting_income is asked for csv', async () => {
+  it('carries the CSV and the summary as text blocks when symbol_harvesting_income is asked for csv', async () => {
     server = await startTestServer({ era: 'modern' });
     const result = (await server.client.callTool({
       name: 'symbol_harvesting_income',
@@ -188,7 +188,10 @@ describe('2026-07-28 protocol era', () => {
     expect(result.isError).not.toBe(true);
     expect(result.content[0]?.type).toBe('text');
     expect(result.content[0]?.text?.startsWith('period,receipts,xym,raw,')).toBe(true);
-    expect(result.structuredContent?.csv).toBe(result.content[0]?.text);
+    expect(result.content).toEqual([
+      { type: 'text', text: result.structuredContent?.csv },
+      { type: 'text', text: result.structuredContent?.summary },
+    ]);
     expect(Object.keys(result.structuredContent ?? {})[0]).toBe('summary');
   });
 });

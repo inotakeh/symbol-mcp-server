@@ -92,7 +92,7 @@ describe('symbol_harvesting_income', () => {
     const sc = result.structuredContent as Record<string, unknown>;
     expect(Object.keys(sc)[0]).toBe('summary');
     expect(outputSchema?.safeParse(sc).success).toBe(true);
-    expect(result.text).toBe(JSON.stringify(sc, null, 2));
+    expect(result.textBlocks).toEqual([JSON.stringify(sc)]);
 
     expect(sc).toMatchObject({
       network: 'mainnet',
@@ -230,7 +230,7 @@ describe('symbol_harvesting_income', () => {
     expect(lines[2]).toBe(
       '2026-09: 20 receipts, 662.574177 symbol.xym; 11 blocks: 9 harvested by this account, 2 by others (receipts 9 harvester / 11 beneficiary)',
     );
-    expect(result.text).toBe(JSON.stringify(sc, null, 2));
+    expect(result.textBlocks).toEqual([JSON.stringify(sc)]);
   });
 
   const ME_HEX = '68ABD3C432290D37B428A3C3501AD7B5F3CD8B936BA14C53';
@@ -380,33 +380,64 @@ describe('symbol_harvesting_income', () => {
     const BUCKET_HEADER =
       'period,receipts,xym,raw,receipts_harvester,xym_harvester,raw_harvester,receipts_beneficiary,xym_beneficiary,raw_beneficiary,receipts_unknown,xym_unknown,raw_unknown,blocks,blocks_harvested,blocks_beneficiary_only';
 
-    it('puts the daily rows in the text block and repeats them in csv', async () => {
+    it('gives the daily rows as CSV, then the summary, and the rows only once in the JSON', async () => {
       server = await startTestServer({ routes: routes(), now: NOW });
+      const period = { account: ADDRESS, fromHeight: 5_764_879, toHeight: 5_767_496 };
       const result = await server.callTool('symbol_harvesting_income', {
-        account: ADDRESS,
-        fromHeight: 5_764_879,
-        toHeight: 5_767_496,
+        ...period,
         output: 'csv',
       });
       expect(result.isError).toBe(false);
       const sc = result.structuredContent as Record<string, unknown>;
       expect(outputSchema?.safeParse(sc).success).toBe(true);
-      expect(result.text).toBe(
-        [
-          BUCKET_HEADER,
-          '2026-09-10,8,278.198648,278198648,4,204.988480,204988480,4,73.210168,73210168,0,0.000000,0,4,4,0',
-          '2026-09-11,12,384.375529,384375529,5,256.251910,256251910,7,128.123619,128123619,0,0.000000,0,7,5,2',
-          '',
-        ].join('\n'),
-      );
-      expect(sc.csv).toBe(result.text);
-      expect(() => JSON.parse(result.text)).toThrow();
-      expect(result.text).not.toContain('\r');
-      expect(result.text.charCodeAt(0)).not.toBe(0xfeff);
-      // The JSON side is unchanged by the output switch.
-      expect(sc.daily).toHaveLength(2);
+      const csv = [
+        BUCKET_HEADER,
+        '2026-09-10,8,278.198648,278198648,4,204.988480,204988480,4,73.210168,73210168,0,0.000000,0,4,4,0',
+        '2026-09-11,12,384.375529,384375529,5,256.251910,256251910,7,128.123619,128123619,0,0.000000,0,7,5,2',
+        '',
+      ].join('\n');
+      // A host that passes only the text to the model still gives it the totals.
+      expect(result.textBlocks).toEqual([csv, sc.summary]);
+      expect(sc.csv).toBe(csv);
+      expect(() => JSON.parse(csv)).toThrow();
+      expect(csv).not.toContain('\r');
+      expect(csv.charCodeAt(0)).not.toBe(0xfeff);
       expect(sc.totals).toMatchObject({ receipts: 20, xym: '662.574177' });
-      expect(sc.summary).toMatch(/CSV: 2 data rows \(daily\) in the text block/);
+
+      // Otherwise the answer is the one of output=json: the rows moved from daily to csv, and the
+      // summary has one line more.
+      const json = await server.callTool('symbol_harvesting_income', period);
+      const { daily, summary, ...rest } = json.structuredContent as Record<string, unknown>;
+      expect(daily).toHaveLength(2);
+      expect(sc).toEqual({ ...rest, summary: sc.summary, csv });
+      expect(String(sc.summary).split('\n')).toEqual([
+        ...String(summary).split('\n'),
+        'CSV: 2 data rows (daily) in the first text block and in the csv field; the totals above are the same data.',
+      ]);
+    });
+
+    it('sends a reader of the summary to the CSV for the days it leaves out', async () => {
+      // One block a day for nine days: the summary names the first seven.
+      const perDay = (24 * 60 * 60 * 1000) / STEP_MS;
+      const nineDays = Array.from({ length: 9 }, (_, day) =>
+        syntheticStatements(5_730_000 + day * perDay, 1),
+      ).flat();
+      server = await startTestServer({
+        routes: routes({
+          'GET /statements/transaction': statementsRoute((pageNumber) =>
+            pageNumber === 1 ? nineDays : [],
+          ),
+        }),
+        now: NOW,
+      });
+      const period = { account: ADDRESS, fromHeight: 5_730_000, toHeight: 5_760_000 };
+      const json = await server.callTool('symbol_harvesting_income', period);
+      expect(json.structuredContent?.daily).toHaveLength(9);
+      expect(json.structuredContent?.summary).toMatch(/, and 2 more days in daily\.$/m);
+      const csv = await server.callTool('symbol_harvesting_income', { ...period, output: 'csv' });
+      expect(csv.structuredContent).not.toHaveProperty('daily');
+      expect(csv.structuredContent?.summary).toMatch(/, and 2 more days in the CSV\.$/m);
+      expect(csv.structuredContent?.summary).toMatch(/^CSV: 9 data rows \(daily\) /m);
     });
 
     it('writes one row per month for granularity=monthly', async () => {
@@ -419,10 +450,10 @@ describe('symbol_harvesting_income', () => {
         output: 'csv',
       });
       expect(result.isError).toBe(false);
-      expect(result.text).toBe(
-        `${BUCKET_HEADER}\n2026-09,20,662.574177,662574177,9,461.240390,461240390,11,201.333787,201333787,0,0.000000,0,11,9,2\n`,
-      );
-      expect(result.structuredContent?.csv).toBe(result.text);
+      const csv = `${BUCKET_HEADER}\n2026-09,20,662.574177,662574177,9,461.240390,461240390,11,201.333787,201333787,0,0.000000,0,11,9,2\n`;
+      expect(result.textBlocks).toEqual([csv, result.structuredContent?.summary]);
+      expect(result.structuredContent?.csv).toBe(csv);
+      expect(result.structuredContent).not.toHaveProperty('monthly');
       expect(outputSchema?.safeParse(result.structuredContent).success).toBe(true);
     });
 
@@ -440,7 +471,13 @@ describe('symbol_harvesting_income', () => {
         output: 'csv',
       });
       expect(local.isError).toBe(false);
-      const lines = local.text.split('\n');
+      expect(local.textBlocks).toEqual([
+        local.structuredContent?.csv,
+        local.structuredContent?.summary,
+      ]);
+      expect(local.structuredContent).not.toHaveProperty('receipts');
+      expect(local.structuredContent?.receiptsListed).toBe(20);
+      const lines = String(local.structuredContent?.csv).split('\n');
       expect(lines[0]).toBe('height,timestamp_utc,timestamp_local,kind,xym,raw');
       expect(lines[1]).toBe(
         '5764879,2026-09-10T13:07:19.149Z,2026-09-10T22:07:19+09:00,harvester,51.247120,51247120',
@@ -449,7 +486,6 @@ describe('symbol_harvesting_income', () => {
         /^5764879,2026-09-10T13:07:19\.149Z,2026-09-10T22:07:19\+09:00,beneficiary,/,
       );
       expect(lines).toHaveLength(22); // header + 20 receipts + trailing empty string
-      expect(local.structuredContent?.csv).toBe(local.text);
       await server.close();
 
       server = await startTestServer({ routes: routes(), now: NOW });
@@ -480,14 +516,14 @@ describe('symbol_harvesting_income', () => {
         output: 'csv',
       });
       expect(result.isError).toBe(false);
-      expect(result.text.split('\n')).toHaveLength(52); // header + 50 + trailing
+      expect(result.textBlocks[0]?.split('\n')).toHaveLength(52); // header + 50 + trailing
       expect(result.structuredContent).toMatchObject({
         receiptsListed: 50,
         truncated: true,
         truncationReasons: ['receiptList'],
       });
-      expect(result.structuredContent?.summary).toMatch(/lists 50 of 400 receipts/);
-      expect(result.structuredContent?.summary).toMatch(/CSV: 50 data rows \(receipt\)/);
+      expect(result.structuredContent?.summary).toMatch(/^The CSV lists 50 of 400 receipts \(/m);
+      expect(result.structuredContent?.summary).toMatch(/^CSV: 50 data rows \(receipt\) /m);
     });
   });
 
@@ -752,13 +788,8 @@ describe('symbol_harvesting_income', () => {
         routes: routes({ 'GET /statements/transaction': pagedStatements(all) }),
         now: NOW,
       });
-      const result = await server.callTool('symbol_harvesting_income', {
-        account: ADDRESS,
-        fromHeight: FROM,
-        toHeight: TO,
-        granularity: 'receipt',
-        output: 'csv',
-      });
+      const call = { account: ADDRESS, fromHeight: FROM, toHeight: TO, granularity: 'receipt' };
+      const result = await server.callTool('symbol_harvesting_income', call);
       expect(result.isError).toBe(false);
       const sc = result.structuredContent as Record<string, unknown>;
       expect(outputSchema?.safeParse(sc).success).toBe(true);
@@ -788,7 +819,8 @@ describe('symbol_harvesting_income', () => {
       const receipts = (sc as { receipts: Array<{ height: number; kind: string }> }).receipts;
       expect(receipts.map((r) => r.height)).toEqual(inside.flatMap((h) => [h, h]));
       expect(receipts.slice(0, 2).map((r) => r.kind)).toEqual(['harvester', 'beneficiary']);
-      const csvHeights = result.text
+      const csv = await server.callTool('symbol_harvesting_income', { ...call, output: 'csv' });
+      const csvHeights = String(csv.structuredContent?.csv)
         .trimEnd()
         .split('\n')
         .slice(1)

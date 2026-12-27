@@ -364,7 +364,10 @@ export interface TestServer {
 
 export interface ToolCallResult {
   readonly isError: boolean;
+  /** Every text block, joined with LF. */
   readonly text: string;
+  /** The text blocks one by one: a CSV answer has two, the CSV and the summary. */
+  readonly textBlocks: readonly string[];
   readonly structuredContent: Record<string, unknown> | undefined;
 }
 
@@ -452,13 +455,11 @@ export async function startTestServer(options: TestServerOptions = {}): Promise<
     async callTool(name, args = {}) {
       const result = await client.callTool({ name, arguments: args });
       const content = (result.content ?? []) as Array<{ type: string; text?: string }>;
-      const text = content
-        .filter((c) => c.type === 'text')
-        .map((c) => c.text ?? '')
-        .join('\n');
+      const textBlocks = content.filter((c) => c.type === 'text').map((c) => c.text ?? '');
       return {
         isError: result.isError === true,
-        text,
+        text: textBlocks.join('\n'),
+        textBlocks,
         structuredContent: result.structuredContent as Record<string, unknown> | undefined,
       };
     },

@@ -157,7 +157,7 @@ export async function resolveNetwork(rest: RestClient, config: Config): Promise<
   const known = findNetworkBySeed(info.networkGenerationHashSeed);
   if (!known) {
     throw new NetworkVerificationError(
-      `Node ${rest.host} reports an unknown network (identifier ${info.networkIdentifier}, generation hash seed ${info.networkGenerationHashSeed}). Only Symbol mainnet and testnet are supported.`,
+      `Node ${rest.host} reports an unknown network (identifier ${info.networkIdentifier}, generation hash seed ${info.networkGenerationHashSeed}). Only Symbol mainnet and testnet are supported: set SYMBOL_NODE_URL to a node of one of them (see https://nodewatch.symbol.tools/).`,
     );
   }
   if (config.expectedNetwork && config.expectedNetwork !== known.name) {

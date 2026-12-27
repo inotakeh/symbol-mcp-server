@@ -20,7 +20,7 @@
   **Voting キーの失効管理**: 残りエポック数・ブロック数・日数、失効予定日時、推奨更新ウィンドウ。
 
 全ツールが `structuredContent`（公開された `outputSchema` で検証済み）と同じ JSON の text ブロックを返し
-（`symbol_harvesting_income` を `output: "csv"` で呼んだときだけ、text は CSV になります）、先頭に短い
+（`symbol_harvesting_income` を `output: "csv"` で呼んだときだけ、text は CSV と `summary` の 2 つになります）、先頭に短い
 `summary` が付きます（1 行目が答えで、月ごとの行や ok でないチェックなどの詳細が続きます）。金額は
 divisibility 適用後の値と生の整数の両方、日時は ISO 8601（UTC）で、`SYMBOL_TIMEZONE` を設定するとローカル時刻も
 併記されます。
@@ -94,7 +94,9 @@ Blocks: 9 harvested by this account, 2 harvested by others that paid it only the
 
 1. [Releases](https://github.com/inotakeh/symbol-mcp-server/releases/latest) から最新の
    `symbol-mcp-server-<version>.mcpb` をダウンロードします。
-2. ダブルクリックするか、Claude Desktop の **Settings → Extensions** からインストールします。
+2. ダブルクリックするか、Claude Desktop の拡張機能の画面にドラッグします。画面は **Settings → Desktop app** の
+   **Extensions** の横にある **Manage** で開きます（設定に **Extensions** の項目があれば、その項目）。
+   **Install** を選んで確認します。
 3. 設定画面で **Symbol node URL**（例 `https://<node-host>:3001`）を入力します。自分のノードが最適です
    （[ノードの選び方](#ノードの選び方)を参照）。必須の項目で、未入力だと拡張機能は起動しません。必要なら
    タイムゾーンと、`symbol_harvesting_status` がスナップショットを置く状態ディレクトリも設定します。ほかの項目は空のままで構いません。
@@ -151,7 +153,10 @@ symbol-mcp-server <version>: mainnet via <node-host>:3001, timezone Asia/Tokyo
 
 ### Claude Desktop
 
-`claude_desktop_config.json` に追加します。npm パッケージを使う場合:
+ローカルのサーバーは `claude_desktop_config.json` に書きます。**Settings → Developer → Edit Config** で開けます
+（**Developer** の画面がなければ、**Settings → Desktop app** で **Extensions** の横の **Manage** を選び、
+**Local MCP servers** へ）。追加して保存したら、Claude Desktop を完全に終了してから開き直します。このファイルは
+起動時にだけ読み込まれます。npm パッケージを使う場合:
 
 ```json
 {
@@ -192,6 +197,9 @@ claude mcp add symbol -s user -e SYMBOL_NODE_URL=https://<node-host>:3001 -e SYM
 claude mcp add symbol -s user -e SYMBOL_NODE_URL=https://<node-host>:3001 -- node /path/to/symbol-mcp-server/dist/index.js
 ```
 
+登録した内容は `claude mcp get symbol` で、つながっているかどうかはセッションの中の `/mcp` で確かめられます。
+サーバーが止まっていたら、`/mcp` の画面で **Reconnect** を選びます。対話中のセッションは、サーバーを自動では起動し直しません。
+
 プロジェクト単位で `.mcp.json` をコミットする場合:
 
 ```json
@@ -225,24 +233,28 @@ stdio サーバーを起動できる MCP ホストなら、同じ `npx` コマ�
 }
 ```
 
-**VS Code:** ワークスペースの `.vscode/mcp.json`、またはコマンド **MCP: Open User Configuration** で開く
-ユーザー設定のファイル。最上位のキーは `mcpServers` ではなく `servers` です。
+**VS Code:** 全ワークスペース共通なら `~/.copilot/mcp-config.json`（コマンド **MCP: Add Server** から
+**Global → Copilot Global**）、ワークスペース単位なら、その直下の `.mcp.json`。最上位のキーはどちらも `mcpServers` です。
+キーが `servers` の `.vscode/mcp.json` は、非推奨になった Local harness 用で、VS Code は 2027 年 2 月に
+Local harness を廃止する予定です。
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "symbol": {
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "symbol-mcp-server"],
-      "env": { "SYMBOL_NODE_URL": "https://<node-host>:3001" }
+      "env": { "SYMBOL_NODE_URL": "https://<node-host>:3001" },
+      "tools": ["*"]
     }
   }
 }
 ```
 
 **Cline:** Cline のパネルで **MCP Servers → Configure → Configure MCP Servers** を開き、`mcpServers` の下に
-追加します（Cline CLI は同じ形式を `~/.cline/mcp.json` から読みます）。
+追加します。Cline CLI は同じ形式を `~/.cline/data/settings/cline_mcp_settings.json` から読みます。
+`cline mcp` を実行すると、案内に沿って追加できます。
 
 ```json
 {
@@ -310,7 +322,7 @@ Windows で `npx` を起動できないクライアントでは、`"command": "n
 | `symbol_time_convert` | `height` / `epoch` / `timestamp` のいずれか 1 つ | 高さ、確定エポック、ネットワークタイムスタンプ、実時刻の相互変換。過去は実測、将来は推定（その旨を明記）。 |
 | `symbol_harvesting_status` | `mode`（`current` / `compare` / `compare_and_save` / `save_only`）, `format` | 設定ノードで解錠中の委任ハーベスター: いま何件か、ハーベスティングの残高制限と受益者割合。`current`（既定）はノードを読むだけで、鍵の一覧は `format: detailed` で出ます。ほかの mode は、前回保存したスナップショットより増えたか減ったかを答えます: 追加・削除されたリモート鍵、件数の差分、直近 30 日のスナップショットの最小・最大・平均。スナップショットは `SYMBOL_STATE_DIR` 配下にノードごと 1 ファイル。未設定なら現在の一覧だけを返し「比較不可」と明記。`compare` は読むだけ、`compare_and_save` は今回分も保存、`save_only` は比較せず保存。リモート鍵がどのアカウントのものかは、その鍵を `symbol_account_get` に渡すと分かります（`supplementalPublicKeys.linked` がメインアカウントの公開鍵）。1 つのアカウントについて（linked キーがこのノードで解錠されているか、残高が制限の範囲内か）は `symbol_delegation_diagnose` を使います。 |
 | `symbol_network_compare` | なし | 自ノードと `SYMBOL_REFERENCE_NODES` の高さ・確定高さ、最良ノードとの差、`lagging` フラグ。参照ノード未設定時はその旨と対処を案内し、どの参照ノードとも比較できなかったときはそう伝える。 |
-| `symbol_harvesting_income` | `account`, `fromDate` + `toDate` または `fromHeight` + `toHeight`, `granularity`, `format`, `output` | 期間内に受け取ったハーベスト報酬: 件数と XYM 合計（サーバー側で整数のまま合算）、harvester / beneficiary / unknown の内訳、ブロックの数（`blocksHarvested`: 自分でハーベストしたブロック、`blocksBeneficiaryOnly`: 他のアカウントがハーベストし beneficiary の取り分だけを受け取ったブロック）、`SYMBOL_TIMEZONE`（未指定なら UTC）の日付ごとの集計、またはレシート一覧。日付はブロックのタイムスタンプから高さに解決。`granularity: monthly` で暦月ごと（年次の質問向け）、`output: csv` で表計算向けの CSV テキスト（JSON も併せて返す）。1 年以上を 1 回で指定してよい（約 90 日分ずつに分割して取得。`fetch` にチャンク数・再試行数・ページ数）。 |
+| `symbol_harvesting_income` | `account`, `fromDate` + `toDate` または `fromHeight` + `toHeight`, `granularity`, `format`, `output` | 期間内に受け取ったハーベスト報酬: 件数と XYM 合計（サーバー側で整数のまま合算）、harvester / beneficiary / unknown の内訳、ブロックの数（`blocksHarvested`: 自分でハーベストしたブロック、`blocksBeneficiaryOnly`: 他のアカウントがハーベストし beneficiary の取り分だけを受け取ったブロック）、`SYMBOL_TIMEZONE`（未指定なら UTC）の日付ごとの集計、またはレシート一覧。日付はブロックのタイムスタンプから高さに解決。`granularity: monthly` で暦月ごと（年次の質問向け）、`output: csv` で表計算向けの CSV と、合計の入った summary を 2 つの text で返す（JSON の行は `csv` だけに入る）。1 年以上を 1 回で指定してよい（約 90 日分ずつに分割して取得。`fetch` にチャンク数・再試行数・ページ数）。 |
 | `symbol_transaction_status` | `transactionHashes`（配列、1〜20 件） | 各トランザクションの現在の状態: confirmed（高さ付き）/ unconfirmed / partial（署名待ち）/ failed（ノードのコードとその意味付き）/ not_found。バッチ全体を 1 リクエストで照会。 |
 | `symbol_finality_participation` | `account`, `epoch`（任意、既定は最新の確定エポック）, `epochs`（1〜20、既定 1）, `format` | アカウントの Voting キーが各エポックのファイナリティ proof に実際に署名したか: participated（prevote と precommit の両方）/ missed（署名しなかったステージ付き）/ no_active_key / unavailable。ステージごとの署名数（proof が 1 つのステージを複数のメッセージグループに分けていても 1 ステージとして扱い、どのグループの署名でも署名済みと数える）と、現在のエポックをカバーする鍵が無い／現在のエポックが missed のときの警告（過去のエポックでは警告しない）。 |
 | `symbol_delegation_diagnose` | `account`, `recentDays`（1〜30、既定 7）, `format` | 委任ハーベストが有効か、無効ならどこで止まっているか: アカウントの存在、ハーベスト残高制限、importance（0 なら次の再計算までのブロック数）、linked / VRF / node の各鍵、node 鍵と設定ノードの `nodePublicKey` の一致、そのノードでの解錠、accountType、直近 N 日のハーベスト実績（0 件のときと、続いていたハーベストが止まったときに警告。週 70 ブロックほどのアカウントなら、止まって 1 日ほどで警告）、ノード宛の委任要求トランザクション（ノード自身のメインアカウントには不要）。判定は `active` / `not_active` / `cannot_verify`（別ノードへの委任はここからは確認できない）。 |
@@ -406,7 +418,7 @@ Claude Desktop で「今いくら？」と聞いたときの流れは、まず�
 | `voting_key_renewal_checklist` | `symbol_voting_key_status`（失効予定・推奨ウィンドウ・空き枠と、その警告をそのまま）→ `symbol_node_status`（未同期なら中止。同期を判定できなかったときも中止。判定と ok でないチェックは要約の Open items に）→ `symbol_network_compare`（比較できなかったときは同期を未確認として報告）→ 運用者がこのサーバーの外で VotingKeyLink を送信 → そのハッシュを `symbol_transaction_status` で確認 → `symbol_voting_key_status` を再度呼んで新キーを確認 → 新キーの startEpoch が確定した後に `symbol_finality_participation` で参加を確認 → 4 行で要約。 |
 | `monthly_health_check` | `symbol_node_status`（判定・同期・バージョン・ピア数。unhealthy なら先頭に）→ `symbol_version_drift`（behind 以上なら先頭に）→ `symbol_network_compare`（比較できなかったときは同期を未確認として報告）→ `symbol_harvesting_status` の mode `compare_and_save`（前回スナップショットとの差分）→ `symbol_voting_key_status`（残り日数・失効予定。警告はそのまま先頭に）→ `symbol_account_get`（残高 vs `minVoterBalance`）→ 先月 1 日〜末日の `symbol_harvesting_income`（収益と、自分でハーベストしたブロック・委任者などのブロックを分けて）→ 要対応 / 注意 / 正常の 3 段階で 1 画面に。 |
 
-サーバーは initialize 時に短い `instructions`（読み取り専用であること、アカウントの指定形式、取り違えやすい質問（ハーベスト報酬、Voting キー、
+サーバーは initialize 時に短い `instructions`（何の質問に答えられるか、読み取り専用であること、アカウントの指定形式、取り違えやすい質問（ハーベスト報酬、Voting キー、
 ノードの健全性と同期・バージョン、トランザクションが通ったか）に使うツール、返された数値をそのまま使うこと）も送ります。
 隣り合う質問に答えるツールは、説明文で互いを案内します。
 

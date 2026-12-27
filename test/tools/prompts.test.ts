@@ -149,7 +149,8 @@ describe('prompts', () => {
     );
     expect(text).toMatch(/negative deltaCount/);
     expect(text).toMatch(/previous calendar month/);
-    expect(text).toMatch(/granularity "daily"/);
+    // The report uses the totals only: one row for the month, not one per day.
+    expect(text).toMatch(/granularity "monthly"/);
     // Receipts are shares: the blocks the account harvested and the blocks of delegators are
     // reported from the block counts, never from the beneficiary receipts.
     expect(text).toMatch(

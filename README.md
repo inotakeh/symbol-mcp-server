@@ -22,11 +22,11 @@ person actually asks:
   estimated expiry date and a recommended renewal window.
 
 Every tool returns `structuredContent` (validated against a published `outputSchema`) plus the same
-JSON as text (only `symbol_harvesting_income` with `output: "csv"` puts CSV in the text instead),
-with a short `summary` first: its first line answers the question, and further lines add details
-such as each month or each check that is not ok. Amounts are returned both with divisibility
-applied and as the raw integer; timestamps are ISO 8601 UTC, with a local time added when
-`SYMBOL_TIMEZONE` is set.
+JSON as text (only `symbol_harvesting_income` with `output: "csv"` returns two texts instead: the
+CSV, then the `summary`), with a short `summary` first: its first line answers the question, and
+further lines add details such as each month or each check that is not ok. Amounts are returned
+both with divisibility applied and as the raw integer; timestamps are ISO 8601 UTC, with a local
+time added when `SYMBOL_TIMEZONE` is set.
 
 ## What it looks like
 
@@ -98,7 +98,9 @@ for each block it harvests; `blocksHarvested` and `blocksBeneficiaryOnly` count 
 
 1. Download the latest `symbol-mcp-server-<version>.mcpb` from
    [Releases](https://github.com/inotakeh/symbol-mcp-server/releases/latest).
-2. Double-click it, or open Claude Desktop's **Settings → Extensions** and install it there.
+2. Double-click it, or drag it onto Claude Desktop's extensions page: **Settings → Desktop app**,
+   then **Manage** next to **Extensions** (or the **Extensions** row, if Settings has one). Select
+   **Install** and confirm.
 3. In the settings form, enter the **Symbol node URL**, for example `https://<node-host>:3001` (your
    own node is best, see [Choosing a node](#choosing-a-node)). It is required: the extension does
    not start without it. Optionally set the time zone and a state directory, where
@@ -158,7 +160,10 @@ setting, or a node on another network than `SYMBOL_NETWORK`, still stops the sta
 
 ### Claude Desktop
 
-Add to `claude_desktop_config.json`. With the npm package:
+Local servers are listed in `claude_desktop_config.json`, which **Settings → Developer → Edit
+Config** opens (if there is no **Developer** page: **Settings → Desktop app**, **Manage** next to
+**Extensions**, then **Local MCP servers**). Add the server, save, then quit Claude Desktop
+completely and open it again: it reads the file at start-up only. With the npm package:
 
 ```json
 {
@@ -199,6 +204,10 @@ claude mcp add symbol -s user -e SYMBOL_NODE_URL=https://<node-host>:3001 -e SYM
 claude mcp add symbol -s user -e SYMBOL_NODE_URL=https://<node-host>:3001 -- node /path/to/symbol-mcp-server/dist/index.js
 ```
 
+`claude mcp get symbol` shows the entry, and `/mcp` in a session shows whether the server is
+connected. If it has stopped, select **Reconnect** there: an interactive session does not start it
+again by itself.
+
 Or commit a project-level `.mcp.json`:
 
 ```json
@@ -232,24 +241,28 @@ below follow each client's own documentation.
 }
 ```
 
-**VS Code:** `.vscode/mcp.json` in the workspace, or the user-level file opened with the command
-**MCP: Open User Configuration**. The top-level key is `servers`, not `mcpServers`.
+**VS Code:** `~/.copilot/mcp-config.json` for all workspaces (the command **MCP: Add Server**, then
+**Global → Copilot Global**), or `.mcp.json` at the root of one workspace. The top-level key is
+`mcpServers` in both. `.vscode/mcp.json`, with the key `servers`, belongs to the deprecated Local
+harness, which VS Code plans to remove in February 2027.
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "symbol": {
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "symbol-mcp-server"],
-      "env": { "SYMBOL_NODE_URL": "https://<node-host>:3001" }
+      "env": { "SYMBOL_NODE_URL": "https://<node-host>:3001" },
+      "tools": ["*"]
     }
   }
 }
 ```
 
 **Cline:** in the Cline panel, open **MCP Servers → Configure → Configure MCP Servers** and add the
-server under `mcpServers` (the Cline CLI reads the same format from `~/.cline/mcp.json`).
+server under `mcpServers`. The Cline CLI reads the same format from
+`~/.cline/data/settings/cline_mcp_settings.json`; `cline mcp` opens a guided setup.
 
 ```json
 {
@@ -322,7 +335,7 @@ a name is reported in `accountResolution` and at the start of the summary.
 | `symbol_time_convert` | one of `height`, `epoch`, `timestamp` | Height, finalization epoch, network timestamp and wall-clock time. Exact for the past, estimated (and flagged) for the future. |
 | `symbol_harvesting_status` | `mode` (`current`, `compare`, `compare_and_save`, `save_only`), `format` | The delegated harvesters unlocked on the node: how many there are now, and the harvesting limits and beneficiary percentage. `current` (default) reads the node only; the keys themselves come with `format: detailed`. The other modes answer whether the harvesters increased or decreased since the last stored snapshot: added and removed remote keys, count delta, and min / max / average over the snapshots of the last 30 days. Snapshots are kept in one file per node under `SYMBOL_STATE_DIR`; without it the current list is reported and no comparison is possible. `compare` reads only, `compare_and_save` also stores the current list, `save_only` stores without comparing. To see which account a remote key belongs to, pass the key to `symbol_account_get`: `supplementalPublicKeys.linked` is the main account's public key. For one account (is its linked key unlocked here, is its balance within the limits), use `symbol_delegation_diagnose`. |
 | `symbol_network_compare` | none | Height and finalization of the node versus `SYMBOL_REFERENCE_NODES`, blocks behind the best, `lagging` flags. Explains what to do when no reference nodes are configured, and says so when none of them could be compared. |
-| `symbol_harvesting_income` | `account`, `fromDate` + `toDate` or `fromHeight` + `toHeight`, `granularity`, `format`, `output` | Harvest rewards received in the period: receipt count and exact XYM total (summed on the server as integers), harvester / beneficiary / unknown split, block counts (`blocksHarvested`: blocks the account harvested; `blocksBeneficiaryOnly`: blocks others harvested that paid it only the beneficiary share), per-day buckets in `SYMBOL_TIMEZONE` or UTC, or a list of receipts. Dates are resolved to heights from block timestamps. `granularity: monthly` gives one row per calendar month (yearly questions); `output: csv` returns the rows as CSV text for a spreadsheet while the JSON stays available. A year or more in one call is fine: the range is read in chunks of about 90 days (`fetch` reports chunks, retries and pages). |
+| `symbol_harvesting_income` | `account`, `fromDate` + `toDate` or `fromHeight` + `toHeight`, `granularity`, `format`, `output` | Harvest rewards received in the period: receipt count and exact XYM total (summed on the server as integers), harvester / beneficiary / unknown split, block counts (`blocksHarvested`: blocks the account harvested; `blocksBeneficiaryOnly`: blocks others harvested that paid it only the beneficiary share), per-day buckets in `SYMBOL_TIMEZONE` or UTC, or a list of receipts. Dates are resolved to heights from block timestamps. `granularity: monthly` gives one row per calendar month (yearly questions); `output: csv` returns the rows as CSV for a spreadsheet, then the summary with the totals as a second text (the JSON has the rows in its `csv` field only). A year or more in one call is fine: the range is read in chunks of about 90 days (`fetch` reports chunks, retries and pages). |
 | `symbol_transaction_status` | `transactionHashes` (array, 1 to 20) | Where each transaction stands right now: confirmed (with height), unconfirmed, partial (waiting for cosignatures), failed (with the node's code and its meaning) or not_found. One request for the whole batch. |
 | `symbol_finality_participation` | `account`, `epoch` (optional, default latest finalized), `epochs` (1 to 20, default 1), `format` | Whether the account's voting key actually signed the finalization proof of each epoch: participated (both prevote and precommit), missed (which stage was not signed), no_active_key or unavailable, with the signature count per stage (a stage that the proof splits into several message groups counts as one stage; a signature in any of its groups counts) and a warning when no key covers the current epoch or the current epoch was missed (historical epochs never warn). |
 | `symbol_delegation_diagnose` | `account`, `recentDays` (1 to 30, default 7), `format` | Is delegated harvesting active, and if not, where does it stop: account exists, balance within the harvesting limits, importance above zero (or blocks until the next recalculation), linked/VRF/node keys, node key equal to the configured node's `nodePublicKey`, remote key unlocked on that node, account type, harvested blocks in the last N days (with a warning when there are none, or when an account that kept harvesting has stopped: at about 70 blocks a week, after about a day), and the persistent delegation request transfer to the node (the node's own main account needs none). Verdict `active`, `not_active` or `cannot_verify` (delegation to another node cannot be checked from here). |
@@ -430,9 +443,10 @@ prompt text contains no addresses, hosts, keys or dates of its own.
 | `voting_key_renewal_checklist` | `symbol_voting_key_status` (expiry, renewal window, free slots and its warnings as given), `symbol_node_status` (stop if not synced, or if the sync could not be judged; its verdict and the checks that are not ok go under open items), `symbol_network_compare` (sync reported as not confirmed when it could not compare), then, after the operator has announced the VotingKeyLink outside this server, `symbol_transaction_status` on the hash, a second `symbol_voting_key_status` to confirm the new key, and `symbol_finality_participation` once the new key's start epoch is finalized. Ends with a four-line summary. |
 | `monthly_health_check` | `symbol_node_status` (verdict, sync, version and peer count; unhealthy goes first), `symbol_version_drift` (behind or far_behind goes first), `symbol_network_compare` (sync reported as not confirmed when it could not compare), `symbol_harvesting_status` in mode `compare_and_save` (delta against the previous snapshot), `symbol_voting_key_status` (remaining days and expiry; its warnings go first, as given), `symbol_account_get` (balance versus `minVoterBalance`) and `symbol_harvesting_income` for the previous calendar month (the income, then the blocks the account harvested itself and the blocks of delegators or others as separate items). Reports on one screen as Action required / Attention / Normal. |
 
-The server also sends short `instructions` at initialize time (read-only, account formats, which
-tool answers the questions that are easy to mix up: harvest income, voting keys, node health and
-sync versus version, whether a transaction went through; use the returned numbers as they are).
+The server also sends short `instructions` at initialize time (what it answers questions about,
+read-only, account formats, which tool answers the questions that are easy to mix up: harvest
+income, voting keys, node health and sync versus version, whether a transaction went through; use
+the returned numbers as they are).
 Tools that answer neighbouring questions point to each other in their descriptions.
 
 ## CLI: monitoring from cron

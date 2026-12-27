@@ -4,9 +4,9 @@
  * Every tool returns BOTH `structuredContent` and a text block containing the same JSON
  * (spec backwards-compatibility requirement), with `summary` as the first field. A tool may
  * opt out of the JSON text for particular outputs through `renderText` (symbol_harvesting_income
- * puts the CSV body there when output=csv); structuredContent is always the JSON. Failures are
- * `{ isError: true }` results whose text says what went wrong and how to fix it. Stack traces
- * and raw HTTP bodies never reach the model.
+ * puts the CSV body there when output=csv, and the summary follows in a second text block);
+ * structuredContent is always the JSON. Failures are `{ isError: true }` results whose text says
+ * what went wrong and how to fix it. Stack traces and raw HTTP bodies never reach the model.
  */
 import type { CallToolResult, McpServer, ToolAnnotations } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
@@ -61,8 +61,9 @@ export interface ToolDefinition<I extends z.ZodObject | undefined, O extends z.Z
   readonly untrustedText?: boolean;
   readonly run: (ctx: AppContext, input: ToolInput<I>) => Promise<z.output<O>>;
   /**
-   * Text for the content block instead of the structuredContent JSON, for outputs that are
-   * meant to be pasted elsewhere (a CSV body). Return undefined to keep the JSON text.
+   * Text for the first content block instead of the structuredContent JSON, for outputs that are
+   * meant to be pasted elsewhere (a CSV body); okResult adds the summary as a second block.
+   * Return undefined to keep the JSON text.
    */
   readonly renderText?: (output: z.output<O>) => string | undefined;
 }
@@ -135,9 +136,17 @@ export function defineTool(
 // biome-ignore lint/suspicious/noExplicitAny: heterogeneous tool list
 export type AnyToolDefinition = ToolDefinition<any, any>;
 
+/**
+ * A tool's answer: the JSON of `structured` as the text block, on one line because a model reads
+ * it, not a person. When the tool rendered its own text (`renderText`), that text comes first and
+ * the summary follows in a second block: some hosts pass only the text blocks to the model, which
+ * would then see a CSV without its totals.
+ */
 export function okResult(structured: Record<string, unknown>, text?: string): CallToolResult {
+  const blocks =
+    text === undefined ? [JSON.stringify(structured)] : [text, String(structured.summary)];
   return {
-    content: [{ type: 'text', text: text ?? JSON.stringify(structured, null, 2) }],
+    content: blocks.map((block) => ({ type: 'text' as const, text: block })),
     structuredContent: structured,
   };
 }
@@ -157,7 +166,7 @@ export function describeError(err: unknown, ctx: AppContext): string {
     const host = ctx.rest.host;
     switch (err.kind) {
       case 'timeout':
-        return `Node ${host} did not answer ${err.path} within ${ctx.config.requestTimeoutMs} ms. Check that the node is up, or raise SYMBOL_REQUEST_TIMEOUT_MS.`;
+        return `Node ${host} did not answer ${err.path} within ${ctx.config.requestTimeoutMs} ms. Retry once; if it still does not answer, check that the node is up, or raise SYMBOL_REQUEST_TIMEOUT_MS.`;
       case 'unreachable':
         return `Could not connect to node ${host}. Verify SYMBOL_NODE_URL (scheme, host, and port: 3000 for http, 3001 for https) and that the node is reachable from this machine.`;
       case 'not_found':
@@ -171,9 +180,9 @@ export function describeError(err: unknown, ctx: AppContext): string {
       case 'invalid_response':
         return `Node ${host} returned an unexpected response shape for ${err.path}. It may run an incompatible catapult-rest version; try another node.`;
       case 'too_large':
-        return `The response from ${host} for ${err.path} exceeded the size limit and was discarded.`;
+        return `The response from ${host} for ${err.path} exceeded the size limit and was discarded. Ask for less in one call (a smaller pageSize or a shorter period). If a small request fails this way too, the node may be faulty: point SYMBOL_NODE_URL at another node (see https://nodewatch.symbol.tools/).`;
       default:
-        return `Request to ${host} failed.`;
+        return `Request to ${host} failed. Retry; if it persists, report it with the tool name and arguments.`;
     }
   }
   if (err instanceof PropertyParseError) {

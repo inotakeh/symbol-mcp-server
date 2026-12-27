@@ -60,7 +60,7 @@ function checkShape(result: ToolCallResult): Output {
   const sc = result.structuredContent as Output;
   expect(outputSchema?.safeParse(sc).success).toBe(true);
   expect(Object.keys(sc)[0]).toBe('summary');
-  expect(result.text).toBe(JSON.stringify(sc, null, 2));
+  expect(result.text).toBe(JSON.stringify(sc));
   return sc;
 }
 

@@ -68,9 +68,9 @@ export function unsafeLinesIn(text: string, marker: string | null = null): strin
 }
 
 /**
- * Checks both halves of a tool result: structuredContent, and the text block. The text block is
- * JSON (parsed and walked like structuredContent; its raw form may hold only the LF and spaces of
- * the pretty print) or, for a CSV answer, plain lines.
+ * Checks both halves of a tool result: structuredContent, and the text. The text is JSON on one
+ * line (parsed and walked like structuredContent) or, for a CSV answer, plain lines: the CSV block
+ * and the summary block.
  */
 export function expectCleanToolResult(result: ToolCallResult, marker: string | null = null): void {
   expect(unsafeTextIn(result.structuredContent ?? null, marker)).toEqual([]);
@@ -82,5 +82,5 @@ export function expectCleanToolResult(result: ToolCallResult, marker: string | n
     return;
   }
   expect(unsafeTextIn(parsed, marker)).toEqual([]);
-  expect(unsafeLinesIn(result.text)).toEqual([]);
+  expect(unsafeTextIn(result.text)).toEqual([]);
 }
