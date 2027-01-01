@@ -44,15 +44,15 @@
     "url": "https://github.com/inotakeh/symbol-mcp-server/issues"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
-    "@modelcontextprotocol/client": "2.4.0",
-    "@types/node": "22.20.7",
-    "fast-check": "4.11.0",
-    "typescript": "7.0.2",
+    "@biomejs/biome": "2.6.12",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "22.20.8",
+    "fast-check": "5.0.1",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }
